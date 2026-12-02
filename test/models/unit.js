@@ -88,8 +88,13 @@ const after = (args, flag) => {
   const fake = path.join(bin, 'claude');
   fs.writeFileSync(fake, '#!/bin/sh\n');
   fs.chmodSync(fake, 0o755);
-  let sp = claudeCmd.launchSpec({ claude, env: { PATH: bin, HOME: '/nonexistent' }, platform: 'darwin' });
-  ok('posix direct: argv has --model / --effort', sp.kind === 'direct' && sp.file === fake && after(sp.args, '--model') === 'claude-opus-5-5' && after(sp.args, '--effort') === 'medium', sp);
+  let sp;
+  // the POSIX walk splits PATH on ':', so a Windows temp folder (C:\\…) cannot stand for a POSIX PATH entry: on Windows
+  // this case is skipped (the app takes the POSIX walk only on macOS / Linux)
+  if (process.platform !== 'win32') {
+    sp = claudeCmd.launchSpec({ claude, env: { PATH: bin, HOME: '/nonexistent' }, platform: 'darwin' });
+    ok('posix direct: argv has --model / --effort', sp.kind === 'direct' && sp.file === fake && after(sp.args, '--model') === 'claude-opus-5-5' && after(sp.args, '--effort') === 'medium', sp);
+  } else console.log('SKIP posix direct (Windows: a drive-letter path is not a POSIX PATH entry)');
   sp = claudeCmd.launchSpec({ claude, env: { PATH: '/nonexistent-dir', HOME: '/nonexistent' }, platform: 'linux' });
   ok('posix not found (fallback): argv has them', after(sp.args, '--model') === 'claude-opus-5-5', sp);
   sp = claudeCmd.launchSpec({ claude, env: { PATH: '', COMSPEC: 'cmd.exe' }, platform: 'win32' });

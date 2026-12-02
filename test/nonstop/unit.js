@@ -9,6 +9,8 @@
 'use strict';
 const assert = require('assert');
 const fs = require('fs');
+// a checkout with CRLF (Windows core.autocrlf=true) reads as LF here: the checks below look for \n
+const readText = (p) => require('fs').readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
 const os = require('os');
 const path = require('path');
 const vm = require('vm');
@@ -215,7 +217,7 @@ t('1h writeAllClaudeSettings writes the three files', () => {
     assert.strictEqual(path.basename(p.routed), 'claude-settings-routed.json');
     assert.strictEqual(path.basename(p.manager), 'claude-settings-manager.json');
     for (const k of Object.keys(p)) {
-      const s = JSON.parse(fs.readFileSync(p[k], 'utf8'));
+      const s = JSON.parse(readText(p[k]));
       assert.deepStrictEqual(s.permissions.deny, guard.denyRules(), k);
     }
     assert.strictEqual(claudeCmd.writeClaudeSettings(dir), p.base, 'old call = the base file');
@@ -226,7 +228,7 @@ t('1h writeAllClaudeSettings writes the three files', () => {
 
 // ---- 2. main ----------------------------------------------------------------------------------------------------------
 t('2a main writes all three and passes the file by kind', () => {
-  const src = fs.readFileSync(path.join(app, 'src', 'main.js'), 'utf8');
+  const src = readText(path.join(app, 'src', 'main.js'));
   assert.ok(/claudeSettingsPaths = claudeCmd\.writeAllClaudeSettings\(app\.getPath\('userData'\)\)/.test(src));
   const fn = /function settingsPathFor\(s, claude\) \{([\s\S]*?)\n\}/.exec(src);
   assert.ok(fn, 'settingsPathFor');
@@ -264,7 +266,7 @@ t('4a ルーター template v28+: qa and route together, no waiting on asking, p
   const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'at-nonstop-m-'));
   try {
     manager.ensureManagerDir(dir);
-    const md = fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8');
+    const md = readText(path.join(dir, 'CLAUDE.md'));
     assert.ok(manager.CLAUDE_MD_VERSION >= 28 && md.startsWith(`<!-- bantodesk manager v${manager.CLAUDE_MD_VERSION} -->`));
     assert.ok(/新しい依頼の qa と route は、同じ回の outbox に続けて書く/.test(md));
     assert.ok(/依頼を asking（ask アクション）にして答えを待たない/.test(md));
@@ -280,20 +282,20 @@ t('4b ルーター template v40+: 指示文に skill の名前を書かせ、守
   const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'at-nonstop-m-'));
   try {
     manager.ensureManagerDir(dir);
-    const md = fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8');
+    const md = readText(path.join(dir, 'CLAUDE.md'));
     assert.ok(manager.CLAUDE_MD_VERSION >= 40);
     const names = ['bantodesk-sec5-rewrite', 'bantodesk-stable-check', 'bantodesk-research-proposal'];
     for (const n of names) {
       assert.ok(md.includes(n), 'template names ' + n);
       const p = path.join(app, '.claude', 'skills', n, 'SKILL.md');
-      const body = fs.readFileSync(p, 'utf8');
+      const body = readText(p);
       const m = /^---\nname: (.+)\ndescription: (.+)\n---\n/.exec(body);
       assert.ok(m && m[1] === n && m[2].length > 20, 'frontmatter of ' + n);
     }
     assert.ok(/skill は読まれないことがあるので/.test(md), 'the template keeps the short rules next to the skill names');
     assert.ok(/フックや permission の deny が止めたら|フックや permission の deny/.test(md) || /permission の deny が止めたら/.test(md), 'SEC5 rewrite line stays in the template');
     // the routed prompt (guard, not only the skill) still has the SEC5 gist
-    const routed = fs.readFileSync(path.join(app, 'docs', 'prompts', 'routed-session.md'), 'utf8');
+    const routed = readText(path.join(app, 'docs', 'prompts', 'routed-session.md'));
     assert.ok(/SEC5 の要点/.test(routed) && /git commit -F/.test(routed), 'the routed prompt keeps the SEC5 gist');
     assert.ok(/SEC5 の要点/.test(claudeCmd.ROUTED_PROMPT_FALLBACK || ''), 'the fallback keeps it too');
   } finally {
@@ -320,7 +322,7 @@ function loadHandoff() {
     Set,
   };
   vm.createContext(ctx);
-  vm.runInContext(fs.readFileSync(path.join(app, 'src', 'renderer', 'handoff.js'), 'utf8'), ctx);
+  vm.runInContext(readText(path.join(app, 'src', 'renderer', 'handoff.js')), ctx);
   return { H: ctx.window.Handoff, win: ctx.window, timers };
 }
 t('5a modeOf: routed -> auto (unless off), a hand-opened tab and the ルーター keep the setting', () => {

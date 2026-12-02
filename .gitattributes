@@ -1,0 +1,12 @@
+# Keep text files LF on every PC (the index is LF). A Windows clone with core.autocrlf=true
+# turned files in this shared folder into CRLF and they showed as changed on the Mac (2026-11-15).
+* text=auto eol=lf
+
+*.png binary
+*.gif binary
+*.jpg binary
+*.ico binary
+*.icns binary
+*.node binary
+*.exe binary
+*.dll binary

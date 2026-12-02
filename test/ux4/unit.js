@@ -9,12 +9,14 @@
 //   F. the Windows-only texts are guarded (settings lid row, remote firewall note, cheat sheet Alt+V)
 'use strict';
 const fs = require('fs');
+// a checkout with CRLF (Windows core.autocrlf=true) reads as LF here: the checks below look for \n
+const readText = (p) => require('fs').readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
 const path = require('path');
 const root = path.resolve(__dirname, '..', '..');
 const AT = process.env.AT_APP_ROOT ? path.resolve(process.env.AT_APP_ROOT) : root;
 const Labels = require(path.join(AT, 'src/renderer/labels.js'));
 const appmenu = require(path.join(AT, 'src/main/appmenu.js'));
-const src = (f) => fs.readFileSync(path.join(AT, f), 'utf8');
+const src = (f) => readText(path.join(AT, f));
 
 let pass = 0;
 let fail = 0;
@@ -103,7 +105,7 @@ for (const f of fs.readdirSync(dir)) {
   // labels.js holds key()'s own Windows words (and a regex with a backtick the simple stripper cannot read): its
   // screen words are checked through the module below
   if (!/\.(js|html)$/.test(f) || f === 'labels.js') continue;
-  let s = fs.readFileSync(path.join(dir, f), 'utf8');
+  let s = readText(path.join(dir, f));
   s = f.endsWith('.html') ? s.replace(/<!--[\s\S]*?-->/g, '') : stripJs(s);
   s.split('\n').forEach((line, i) => {
     for (const m of line.matchAll(/Ctrl[+\w]*/g)) {
@@ -124,8 +126,8 @@ ok('C the cheat sheet\'s Ctrl rows are all in the Claude Code group', ctrlRows.l
 const lone = [];
 for (const f of fs.readdirSync(dir)) {
   if (!f.endsWith('.js')) continue;
-  const s = stripJs(fs.readFileSync(path.join(dir, f), 'utf8'));
-  const raw = fs.readFileSync(path.join(dir, f), 'utf8').split('\n');
+  const s = stripJs(readText(path.join(dir, f)));
+  const raw = readText(path.join(dir, f)).split('\n');
   s.split('\n').forEach((line, i) => {
     if (!/\.ctrlKey/.test(line)) return;
     if (/metaKey|Labels\.|modOf|sendMod/.test(line)) return;

@@ -14,6 +14,8 @@
 // No model is called.
 const path = require('path');
 const fs = require('fs');
+// a checkout with CRLF (Windows core.autocrlf=true) reads as LF here: the checks below look for \n
+const readText = (p) => require('fs').readFileSync(p, 'utf8').replace(/\r\n/g, '\n');
 const os = require('os');
 const root = process.env.AT_APP_ROOT ? path.resolve(process.env.AT_APP_ROOT) : path.resolve(__dirname, '..', '..');
 const PC = require(path.join(root, 'src', 'main', 'progress-check.js'));
@@ -258,7 +260,7 @@ async function main() {
     const h1 = await PC.runHaiku(prompt, { program: program('ok'), cwd: path.join(work, 'scratch'), timeoutMs: 20000 });
     const f1 = h1.ok && PC.parseFacts(h1.stdout);
     ok('H1 prompt on stdin -> facts back', f1 && f1.length === 1 && f1[0].row === 'X-1' && f1[0].fact === '事実の文', h1);
-    const args = JSON.parse(fs.readFileSync(log, 'utf8').trim().split('\n')[0]);
+    const args = JSON.parse(readText(log).trim().split('\n')[0]);
     ok('H2 args: -p --model haiku --no-session-persistence --output-format json --max-budget-usd, --tools "" last, no --bare, no prompt', args[0] === '-p' && args.join(' ').includes('--model haiku') && args.includes('--no-session-persistence') && args.includes('--max-budget-usd') && args[args.length - 2] === '--tools' && args[args.length - 1] === '' && !args.includes('--bare') && !args.some((a) => a.includes('事実の文')), args);
     const h2 = await PC.runHaiku(prompt, { program: program('fail'), timeoutMs: 20000 });
     ok('H3 exit 1 -> not ok', h2.ok === false && /exit 1/.test(h2.error), h2);
@@ -285,16 +287,16 @@ async function main() {
   ok('I3 minutesOf / CHOICES (止める, 1 時間 = 既定)', PC.minutesOf({}) === 60 && PC.minutesOf({ progressCheckMinutes: 0 }) === 0 && PC.CHOICES[0][0] === 0 && /止める/.test(PC.CHOICES[0][1]) && PC.CHOICES.some(([m, t]) => m === 60 && /既定/.test(t)) && PC.CHOICES.every(([m]) => PC.normalizeMinutes(m) === m));
 
   // ---- M: main.js wiring ------------------------------------------------------------------------
-  const main = fs.readFileSync(path.join(root, 'src', 'main.js'), 'utf8');
+  const main = readText(path.join(root, 'src', 'main.js'));
   ok('M4 runPatrol: the progress check before a stocktake (unless off), the actions join the findings', /pmo\.stocktakeDue\(lastStocktake, now\) && progressChecker && progressCheck\.intervalOf\(loadManagerSettings\(\)\)\) \{\s*try \{\s*await progressChecker\.runOnce\(\)/.test(main) && /progressCheck\.patrolFindings\(progressChecker\.actions\(\), now\)/.test(main) && /const findings = stale\.concat\(gaps\);\s*const d = pmo\.patrolDecision\(findings, reported/.test(main));
   ok('M5 IPC progress:settings / progress:setSettings write progressCheckMinutes (other keys kept) and re-arm the timer', /ipcMain\.handle\('progress:setSettings'/.test(main) && /\{ \.\.\.loadManagerSettings\(\), progressCheckMinutes: m \}/.test(main) && /if \(progressTick\) progressTick\(\);/.test(main));
   ok('M6 off (0) wins over the test interval', /const v = progressCheck\.intervalOf\(loadManagerSettings\(\)\);\s*return v && \(\(e2e && Number\(process\.env\.AGENT_TERMINAL_PROGRESS_EVERY_MS\)\) \|\| v\);/.test(main));
-  const pre = fs.readFileSync(path.join(root, 'src', 'preload.js'), 'utf8');
-  const st = fs.readFileSync(path.join(root, 'src', 'renderer', 'settings.js'), 'utf8');
+  const pre = readText(path.join(root, 'src', 'preload.js'));
+  const st = readText(path.join(root, 'src', 'renderer', 'settings.js'));
   ok('M7 preload + the settings screen row (data-setting progressCheckMinutes)', /progressCheckSettings: \(\) => ipcRenderer\.invoke\('progress:settings'\)/.test(pre) && /setProgressCheckSettings: \(o\) => ipcRenderer\.invoke\('progress:setSettings', o\)/.test(pre) && /select\('progressCheckMinutes'/.test(st) && /進み具合の確認（haiku）/.test(st));
   ok('M1 main.js requires progress-check and starts it after the patrol', /require\('\.\/main\/progress-check'\)/.test(main) && /startPatrol\(\);\n\s*startProgressCheck\(\);/.test(main));
   ok('M2 the fake haiku only with the e2e mark; the interval from the manager settings', /const fake = e2e \? process\.env\.AGENT_TERMINAL_HAIKU_CMD : null/.test(main) && /progressCheck\.intervalOf\(loadManagerSettings\(\)\)/.test(main) && /progressCheck\.claudeProgram\(claudeCmd\)/.test(main));
-  const src = fs.readFileSync(path.join(root, 'src', 'main', 'progress-check.js'), 'utf8');
+  const src = readText(path.join(root, 'src', 'main', 'progress-check.js'));
   ok('M3 no shell, no windowsHide, no --bare in progress-check.js', !/shell:\s*true/.test(src) && !/windowsHide:\s*true/.test(src) && !PC.HAIKU_ARGS.includes('--bare'));
 
   console.log(`\n${pass} passed, ${fail} failed`);
