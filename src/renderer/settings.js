@@ -258,6 +258,88 @@
       },
     },
     {
+      // 予定の依頼 (src/main/schedules.js): at a set time the app adds the request to 依頼. manager-settings.json schedules
+      // through main (schedules:get / add / remove / enable). A day the app was closed is added once when it opens.
+      id: 'schedules',
+      title: '予定の依頼',
+      order: 27,
+      render(box) {
+        const api = window.api;
+        if (!api || typeof api.schedulesGet !== 'function') {
+          box.append(h('div', 'st-empty', '—'));
+          return;
+        }
+        const WEEK = ['日', '月', '火', '水', '木', '金', '土'];
+        const msg = note('nt-schedules-note');
+        const list = h('div', 'st-schedules');
+        list.dataset.role = 'schedules';
+        const form = h('div', 'st-row st-sched-form');
+        form.dataset.role = 'schedule-form';
+        const time = h('input', 'st-input');
+        time.type = 'time';
+        time.value = '09:00';
+        time.dataset.setting = 'scheduleTime';
+        const days = WEEK.map((w, i) => {
+          const c = check('scheduleDay' + i, false, () => {});
+          const l = h('label', 'st-check');
+          l.append(c, h('span', 'st-label-r', w));
+          return { c, l };
+        });
+        const folder = h('input', 'st-input');
+        folder.type = 'text';
+        folder.placeholder = 'フォルダ（絶対パス）';
+        folder.dataset.setting = 'scheduleFolder';
+        folder.style.width = '16em';
+        const text = h('input', 'st-input');
+        text.type = 'text';
+        text.placeholder = '依頼の本文';
+        text.dataset.setting = 'scheduleText';
+        text.style.width = '24em';
+        const add = h('button', 'st-btn', '追加');
+        add.type = 'button';
+        add.dataset.role = 'schedule-add';
+        const fail = '保存できませんでした（時刻・フォルダの絶対パス・本文を確かめてください）';
+        const draw = (rows) => {
+          if (!Array.isArray(rows)) {
+            msg.textContent = fail;
+            return;
+          }
+          msg.textContent = '';
+          list.replaceChildren(
+            ...(rows.length ? rows : [null]).map((s) => {
+              if (!s) return h('div', 'st-empty', '予定はありません');
+              const r = h('div', 'st-row');
+              r.dataset.scheduleId = s.id;
+              const on = check('scheduleEnabled', s.enabled, (v) => Promise.resolve(safe(() => api.schedulesEnable({ id: s.id, enabled: v }), null)).then(draw).catch(() => {}));
+              const del = h('button', 'st-btn', '削除');
+              del.type = 'button';
+              del.dataset.role = 'schedule-remove';
+              del.addEventListener('click', () => Promise.resolve(safe(() => api.schedulesRemove({ id: s.id }), null)).then(draw).catch(() => {}));
+              const body = h('span', 'st-unit', `${s.when}　${s.folder}　${s.text.length > 60 ? s.text.slice(0, 60) + '…' : s.text}`);
+              body.title = s.text;
+              r.append(on, body, del);
+              return r;
+            }),
+          );
+        };
+        add.addEventListener('click', () => {
+          const o = { time: time.value, days: days.map((d, i) => (d.c.checked ? i : -1)).filter((i) => i >= 0), folder: folder.value.trim(), text: text.value.trim() };
+          Promise.resolve(safe(() => api.schedulesAdd(o), null))
+            .then((rows) => {
+              draw(rows);
+              if (Array.isArray(rows)) text.value = '';
+            })
+            .catch(() => (msg.textContent = fail));
+        });
+        form.append(time, ...days.map((d) => d.l), folder, text, add);
+        const tip = '決めた時刻になると、フォルダの依頼に本文を足します。曜日を選ばなければ毎日。アプリが開いている間だけ動き、閉じていた日は開いたときに 1 回だけ足します（同じ日に 2 回は足しません）。追加した時刻がもう過ぎていれば、最初は次の日からです';
+        const head = row('決めた時刻に依頼を足す', [], tip);
+        head.dataset.role = 'schedules-head';
+        box.append(head, list, form, msg);
+        Promise.resolve(safe(() => api.schedulesGet(), null)).then(draw).catch(() => {});
+      },
+    },
+    {
       id: 'rest',
       title: 'セッションの休止',
       order: 30,

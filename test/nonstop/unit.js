@@ -276,6 +276,31 @@ t('4a ルーター template v28+: qa and route together, no waiting on asking, p
   }
 });
 
+t('4b ルーター template v40+: 指示文に skill の名前を書かせ、守りの要点は指示文にも残す。skill が 3 つあり frontmatter が正しい', () => {
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'at-nonstop-m-'));
+  try {
+    manager.ensureManagerDir(dir);
+    const md = fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8');
+    assert.ok(manager.CLAUDE_MD_VERSION >= 40);
+    const names = ['bantodesk-sec5-rewrite', 'bantodesk-stable-check', 'bantodesk-research-proposal'];
+    for (const n of names) {
+      assert.ok(md.includes(n), 'template names ' + n);
+      const p = path.join(app, '.claude', 'skills', n, 'SKILL.md');
+      const body = fs.readFileSync(p, 'utf8');
+      const m = /^---\nname: (.+)\ndescription: (.+)\n---\n/.exec(body);
+      assert.ok(m && m[1] === n && m[2].length > 20, 'frontmatter of ' + n);
+    }
+    assert.ok(/skill は読まれないことがあるので/.test(md), 'the template keeps the short rules next to the skill names');
+    assert.ok(/フックや permission の deny が止めたら|フックや permission の deny/.test(md) || /permission の deny が止めたら/.test(md), 'SEC5 rewrite line stays in the template');
+    // the routed prompt (guard, not only the skill) still has the SEC5 gist
+    const routed = fs.readFileSync(path.join(app, 'docs', 'prompts', 'routed-session.md'), 'utf8');
+    assert.ok(/SEC5 の要点/.test(routed) && /git commit -F/.test(routed), 'the routed prompt keeps the SEC5 gist');
+    assert.ok(/SEC5 の要点/.test(claudeCmd.ROUTED_PROMPT_FALLBACK || ''), 'the fallback keeps it too');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // ---- 5. handoff -------------------------------------------------------------------------------------------------------
 function loadHandoff() {
   const store = new Map();

@@ -5667,6 +5667,29 @@ function zoomKey(e) {
 // ---- IPC wiring -------------------------------------------------------------
 api.onAssistEvent(handleAssistEvent);
 
+// STALL (src/main/stall-log.js): this page's long tasks (>= 200 ms) go to <userData>/logs/stalls.jsonl, with the last
+// thing the user did (a key / click / wheel within 2 s: the "触ったら固まった" case)
+(() => {
+  let lastUse = 0;
+  let lastWhat = '';
+  for (const ev of ['keydown', 'pointerdown', 'wheel']) {
+    window.addEventListener(ev, (e) => {
+      lastUse = performance.now();
+      const t = e.target;
+      lastWhat = `${ev} ${t && t.className && typeof t.className === 'string' ? t.className.split(' ')[0] : (t && t.tagName) || ''}`.slice(0, 60);
+    }, { capture: true, passive: true });
+  }
+  try {
+    new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) {
+        if (e.duration < 200) continue;
+        const used = e.startTime - lastUse < 2000 ? lastWhat : '';
+        safe(() => api.stallReport?.({ ms: Math.round(e.duration), what: used }));
+      }
+    }).observe({ type: 'longtask', buffered: false });
+  } catch {}
+})();
+
 api.onPtyData(({ id, data }) => {
   const tab = tabs.get(id);
   if (!tab) return;

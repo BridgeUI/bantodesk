@@ -4,7 +4,7 @@
 //   C writeq: rename が遅れて古い内容を上書きした -> 新しい内容を書き直す
 //   D 本物の重い条件: libuv のスレッドプールを crypto.pbkdf2 で数秒ふさぐ（プロセスは起こさない）。その間も
 //     projects.json の書き込み（writeq）と buildProjects（バックログの読み）が時間内に終わる。素の fs.promises は待たされる
-//   E outbox/done の古いファイルを日付のフォルダへ移す（3000 件）。新しいもの・.result.json の近いものは残る
+//   E outbox/done の古いファイルを outbox/log/<YYYY-MM>.jsonl に 1 行ずつ残して消す（3000 件、OBX-TIDY）。新しいもの・.result.json の近いものは残る
 //   F outbox: 1 件の処理が返らなくても、次のファイルが先に処理される。止まっていた方も後で done に移る
 //   G outbox: chokidar が何も知らせなくても（非同期の stat がプールを待つ）、同期の見回りでファイルを拾う。1 回だけ
 // node tmp/at202/unit.js   （打ち切り 120 秒。AT_APP_ROOT = 別のアプリのフォルダ〈stable の確認〉）
@@ -202,16 +202,14 @@ async function partE() {
   const t0 = Date.now();
   const r = await manager.archiveDone(mdir, { now });
   const ms = Date.now() - t0;
-  const day = (() => {
-    const d = old;
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  })();
+  const month = `${old.getFullYear()}-${String(old.getMonth() + 1).padStart(2, '0')}`;
   const top = fs.readdirSync(done);
-  ok(r.moved === N && r.kept === 10 && r.failed === 0, 'E old files moved, recent ones and their results kept', { ...r, ms });
-  ok(top.length === 11 && top.includes(day) && top.includes('new-0.json.result.json'), 'E done/ keeps 10 recent files + the day folder', top.length);
-  ok(fs.readdirSync(path.join(done, day)).length === N, `E the old files are in done/${day}/`);
+  ok(r.logged === N && r.kept === 10 && r.failed === 0, 'E old files logged and removed, recent ones and their results kept', { ...r, ms });
+  ok(top.length === 10 && top.includes('new-0.json.result.json'), 'E done/ keeps the 10 recent files only', top.length);
+  const lines = fs.readFileSync(path.join(mdir, 'outbox', 'log', `${month}.jsonl`), 'utf8').trim().split('\n');
+  ok(lines.length === N && JSON.parse(lines[0]).box === 'done', `E the old files are ${N} lines of outbox/log/${month}.jsonl`, lines.length);
   const r2 = await manager.archiveDone(mdir, { now });
-  ok(r2.moved === 0 && r2.kept === 10, 'E a second run moves nothing (day folders are skipped)', r2);
+  ok(r2.logged === 0 && r2.kept === 10, 'E a second run logs nothing', r2);
 }
 
 async function partF() {

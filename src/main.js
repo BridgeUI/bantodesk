@@ -1,6 +1,14 @@
 const { app, BrowserWindow, ipcMain, Menu, dialog, Notification, shell, powerSaveBlocker, protocol, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
+// STALL (src/main/stall-log.js): slow sync fs / child_process calls, slow IPC handlers, main event-loop lag and windows that
+// stop answering go to <userData>/logs/stalls.jsonl. First, before other modules hold the fs functions.
+const stallLog = require('./main/stall-log');
+try {
+  stallLog.install({ ipcMain, userData: app.getPath('userData') });
+} catch (err) {
+  console.warn('[main] stall log not installed', err && err.message);
+}
 // UX6: record every invoke handler from here on (dashboard:snapshot runs the read-only ones in one invoke)
 const dashSnapshot = require('./main/snapshot').create();
 dashSnapshot.record(ipcMain);
@@ -35,6 +43,7 @@ try {
 // PROGRESS 32: setting "GPU を使わない" (<userData>/app-settings.json, src/main/appsettings.js). It has to be applied
 // before 'ready', so it takes effect from the next start; gpuAtStart is what this start runs with.
 const appSettings = require('./main/appsettings');
+const schedulesLib = require('./main/schedules');
 let gpuAtStart = { disableGpu: false };
 try {
   gpuAtStart = appSettings.applyEarly(app, app.getPath('userData'));
@@ -361,6 +370,7 @@ function openWindow(workDir, opts = {}) {
       zoomFactor: zoomFactor(), // UX18: one zoom for every window (app-settings.json zoom)
     },
   });
+  stallLog.watchWindow(win, temp ? 'temp' : role || 'project'); // STALL
   if (!hidden && role !== 'manager' && !temp) addRecent(workDir);
   const id = win.webContents.id;
   // launch: opened by starting the app (command line), not from the picker later (AT-139: an empty one shows the dashboard)
@@ -649,6 +659,8 @@ function spawnPty(state, id, cols, rows, launch, cwd, opts = {}) {
 }
 
 const stateOf = (e) => windows.get(e.sender.id);
+// STALL: a window's long task (renderer.js) -> <userData>/logs/stalls.jsonl
+ipcMain.on('stall:report', (e, r) => stallLog.fromWindow(stateOf(e)?.role || 'project', r));
 const clampSize = (n) => Math.min(500, Math.max(2, Number.isFinite(n) ? Math.floor(n) : 80));
 
 
@@ -2200,7 +2212,7 @@ async function runPatrol() {
       const r = await manager.notifyManager(userFile('backlog'), managerDir, { newItems: newForManager(), patrol });
       if (r) backlogChanged(managerDir, 'main');
     }
-    const round = { at: now, unsure: t.unsure.length, called: t.called, ok: t.ok, wake: d.report || t.wake || gapWake, reason: d.report ? 'stale' : t.reason || (gapWake ? 'gaps' : null), gaps: gaps2 ? gaps2.findings.length : null };
+    const round = { at: now, unsure: t.unsure.length, called: t.called, ok: t.ok, wake: d.report || t.wake || gapWake, reason: d.report ? 'stale' : t.reason || (gapWake ? 'gaps' : null), gaps: gaps2 ? gaps2.findings.length : null, ...(t.usage ? { usage: t.usage } : {}) };
     manager.writeJsonAtomic(file, {
       ...saved,
       reported: d.keys,
@@ -2511,7 +2523,9 @@ function onReviewAction(action, { folder, round, queued, proposals, item }) {
   }
   if (action === 'wait' || action === 'baseline') return;
   scheduleProjects(); // projects.json review
-  if (managerState && action !== 'queue') send(managerState, 'backlog:changed', { folder, source: 'review' }); // the dashboard's mark
+  // the dashboard's mark; 'queue' too (見直し中): the folder's own page (HOME-ROLES) reads only the backlog on a plain
+  // backlog:changed, so without this the running review showed no mark until some other full read
+  if (managerState) send(managerState, 'backlog:changed', { folder, source: 'review' });
 }
 function startReview() {
   if (reviewStore || !inbox || !reviewEnabled()) return;
@@ -3400,6 +3414,69 @@ ipcMain.handle('propose:setSettings', (e, o) => {
     return null;
   }
   return proposeSettingsOf();
+});
+// 予定の依頼 (src/main/schedules.js): manager-settings.json { schedules }. A timer in the app only (no OS scheduler). The time of day
+// is judged by schedules.dueIds; lastRun is saved BEFORE the inbox item is added, so a day never fires twice. e2e only: the clock
+// AGENT_TERMINAL_SCHEDULES_NOW (an ISO time) and the poll AGENT_TERMINAL_SCHEDULES_MS.
+const schedulesNow = () => {
+  const f = process.env.AGENT_TERMINAL_SCHEDULES_NOW;
+  const t = f && require('./main/e2e').isE2E() ? new Date(f) : null;
+  return t && !Number.isNaN(t.getTime()) ? t : new Date();
+};
+const schedulesView = () => schedulesLib.normalize(loadManagerSettings().schedules).map((s) => ({ ...s, when: schedulesLib.whenText(s) }));
+function saveSchedules(list) {
+  try {
+    manager.writeJsonAtomic(managerSettingsFile(), { ...loadManagerSettings(), schedules: list });
+    return true;
+  } catch (err) {
+    console.warn('[main] saving schedules failed', err);
+    return false;
+  }
+}
+function checkSchedules() {
+  if (!inbox) return;
+  try {
+    const now = schedulesNow();
+    const list = schedulesLib.normalize(loadManagerSettings().schedules);
+    const due = new Set(schedulesLib.dueIds(list, now));
+    if (!due.size) return;
+    const today = schedulesLib.dayOf(now);
+    const next = list.map((s) => (due.has(s.id) ? { ...s, lastRun: today } : s));
+    if (!saveSchedules(next)) return; // not saved = not added (it would fire again every tick)
+    for (const s of list.filter((x) => due.has(x.id))) {
+      inbox.add({ text: schedulesLib.itemText(s), title: schedulesLib.itemTitle(s), folder: s.folder, source: 'app', historyNote: '予定の時刻になったのでアプリが追加' });
+    }
+  } catch (err) {
+    console.warn('[main] schedules check failed', err);
+  }
+}
+function startSchedules() {
+  setTimeout(checkSchedules, 3000).unref?.();
+  setInterval(checkSchedules, Number(process.env.AGENT_TERMINAL_SCHEDULES_MS) || 30_000).unref?.();
+}
+ipcMain.handle('schedules:get', () => schedulesView());
+// { time, days?, folder, text } -> the list | null
+ipcMain.handle('schedules:add', (e, o) => {
+  const s = schedulesLib.create(o, schedulesNow());
+  const cur = schedulesLib.normalize(loadManagerSettings().schedules);
+  if (!s || cur.length >= schedulesLib.MAX) return null;
+  return saveSchedules([...cur, s]) ? schedulesView() : null;
+});
+// { id } -> the list | null
+ipcMain.handle('schedules:remove', (e, o) => {
+  const cur = schedulesLib.normalize(loadManagerSettings().schedules);
+  return saveSchedules(cur.filter((s) => s.id !== (o && o.id))) ? schedulesView() : null;
+});
+// { id, enabled } -> the list | null. Turned on past today's time: starts tomorrow (lastRun = today)
+ipcMain.handle('schedules:enable', (e, o) => {
+  const now = schedulesNow();
+  const cur = schedulesLib.normalize(loadManagerSettings().schedules);
+  const next = cur.map((s) => {
+    if (!o || s.id !== o.id) return s;
+    const c = schedulesLib.create({ ...s }, now);
+    return { ...s, enabled: !!o.enabled, lastRun: o.enabled && !s.enabled ? c.lastRun : s.lastRun };
+  });
+  return saveSchedules(next) ? schedulesView() : null;
 });
 ipcMain.handle('waits:settings', () => waits.settingsOf({ silentMin: loadManagerSettings().waitSilentMin, longMin: loadManagerSettings().waitLongMin }));
 ipcMain.handle('waits:setSettings', (e, o) => {
@@ -4918,6 +4995,7 @@ if (!app.requestSingleInstanceLock()) {
     transcript.startWatcher(emit, { chokidar });
     teams.startWatcher(emit, { chokidar });
     startWaits();
+    startSchedules(); // 予定の依頼
     setTimeout(() => files.cleanupImages(), 5000); // pasted images older than 7 days (best effort, off the startup path)
     // Suspended children a killed previous run of this userData left behind (procmem's powershell.exe; src/main/orphans.js).
     // The PID is recorded now; the query runs on a worker a few seconds later, off the startup path.

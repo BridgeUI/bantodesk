@@ -254,9 +254,30 @@ async function processFile(file, folder, ctx) {
 
 // Looks at the outbox of folders() every intervalMs. A file is taken once its size did not change since the last look
 // and it is at least 1 s old (written completely); files are handled one at a time. -> { close(), tick() }
-function watch(folders, ctx, { intervalMs = POLL_MS } = {}) {
+// OBX-TIDY (src/main/outbox-tidy.js): each outbox seen is tidied in the background (old done/ and failed/ files into
+// <outbox>/log/<YYYY-MM>.jsonl) tidyFirstMs after the watch starts and then every tidyEveryMs, one outbox at a time.
+const TIDY_FIRST_MS = 60 * 1000;
+const TIDY_EVERY_MS = 6 * 3600 * 1000;
+function watch(folders, ctx, { intervalMs = POLL_MS, tidyFirstMs = TIDY_FIRST_MS, tidyEveryMs = TIDY_EVERY_MS } = {}) {
   let sizes = new Map();
   let busy = false;
+  const startedAt = Date.now();
+  const tidiedAt = new Map(); // outbox -> ms
+  let tidying = false;
+  const tidyDue = (boxes) => {
+    if (tidying) return;
+    const now = Date.now();
+    if (now - startedAt < tidyFirstMs) return;
+    const box = boxes.find((b) => now - (tidiedAt.get(b) || 0) >= tidyEveryMs);
+    if (!box) return;
+    tidiedAt.set(box, now);
+    tidying = true;
+    require('./outbox-tidy')
+      .tidyOutbox(box)
+      .then((r) => r.logged && console.log(`[propose] ${box}: ${r.logged} old files folded into log/`))
+      .catch((err) => console.warn('[propose] tidy', err && err.message))
+      .then(() => (tidying = false));
+  };
   const tick = async () => {
     if (busy) return;
     busy = true;
@@ -268,30 +289,24 @@ function watch(folders, ctx, { intervalMs = POLL_MS } = {}) {
       try {
         list = folders() || [];
       } catch {}
-      for (const folder of list) {
-        for (const box of outboxesOf(folder)) {
-        let names;
-        try {
-          names = fs.readdirSync(box);
-        } catch {
-          continue; // no outbox yet
+      const seenBoxes = [];
+      // STALL-1 (src/main/dirlook.js): the listing runs on a worker thread, not on main
+      const wanted = [];
+      for (const folder of list) for (const box of outboxesOf(folder)) wanted.push({ folder, box });
+      const looked = await require('./dirlook').look(wanted.map((w) => w.box), { match: /\.json$/i });
+      looked.forEach((r, i) => {
+        if (!r.ok) return; // no outbox yet
+        const { folder, box } = wanted[i];
+        seenBoxes.push(box);
+        for (const fi of r.files) {
+          if (/\.result\.json$/i.test(fi.name)) continue;
+          const f = path.join(box, fi.name);
+          next.set(f, fi.size);
+          if (sizes.get(f) === fi.size && now - fi.mtimeMs >= 1000) ready.push({ f, folder });
         }
-        for (const n of names) {
-          if (!/\.json$/i.test(n) || /\.result\.json$/i.test(n)) continue;
-          const f = path.join(box, n);
-          let st;
-          try {
-            st = fs.statSync(f);
-          } catch {
-            continue;
-          }
-          if (!st.isFile()) continue;
-          next.set(f, st.size);
-          if (sizes.get(f) === st.size && now - st.mtimeMs >= 1000) ready.push({ f, folder });
-        }
-        }
-      }
+      });
       sizes = next;
+      tidyDue(seenBoxes);
       for (const r of ready.slice(0, FILES_PER_TICK)) {
         await processFile(r.f, r.folder, ctx).catch((err) => console.warn('[propose]', err && err.message));
         sizes.delete(r.f);

@@ -253,12 +253,25 @@ function buildPrompt(changes, context = []) {
     '下の変化のうち、ルーター（作業の振り分け役）が手を打つ必要がありそうなもの（止まった・戻された・消えた・確認待ちが増えた など）を事実として 1 文で挙げてください。',
     '決まり: 事実だけを書く。何をすべきか・提案・推測は書かない。一覧に無い ref を作らない。手を打つ必要がなさそうなら points は空、wake は false。',
     '答えは JSON だけ: {"wake": <手を打つ候補があれば true>, "points": [{"ref": "<一覧の [ ] の中の文字だけ>", "fact": "<事実の 1 文、日本語、100 字まで>"}]}',
-    '',
-    '## 変化（ref: 名前: 前 → 今）',
-    ...changes.slice(0, CHANGES_MAX).map((c) => `- [${c.ref}] ${changeLine(c)}`),
-  ];
+  ]; // the fixed part above comes first and never changes (prompt caching); what changes each round comes after it
+  lines.push('', '## 変化（ref: 名前: 前 → 今）', ...changes.slice(0, CHANGES_MAX).map((c) => `- [${c.ref}] ${changeLine(c)}`));
   if (context.length) lines.push('', '## いまの様子（参考）', ...context.slice(0, 10).map((l) => `- ${oneLine(l, 200)}`));
   return lines.join('\n') + '\n';
+}
+
+// usage of one `claude -p --output-format json` call -> { in, out, cacheRead, cacheCreate, costUsd } | null (for the patrol record:
+// cacheRead > 0 means the fixed front of the prompt (system prompt + the instructions of buildPrompt) was read from the cache)
+function usageOf(stdout) {
+  let o;
+  try {
+    o = JSON.parse(String(stdout || '').trim());
+  } catch {
+    return null;
+  }
+  const u = o && typeof o === 'object' ? o.usage : null;
+  if (!u || typeof u !== 'object') return null;
+  const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+  return { in: n(u.input_tokens), out: n(u.output_tokens), cacheRead: n(u.cache_read_input_tokens), cacheCreate: n(u.cache_creation_input_tokens), costUsd: n(o.total_cost_usd) };
 }
 
 // stdout -> { wake, points: [{ ref, fact }] } | null. Points about refs not in changes are dropped; a wake without a point
@@ -294,7 +307,7 @@ async function triageRound({ prev = null, cur, fresh = false, enabled = true, pa
   const unsure = changes.filter((c) => c.cls === 'unsure');
   // let-pass changes whose ref is back to where it was are dropped (nothing left to say)
   const carry = (passed || []).filter((c) => c && typeof c.ref === 'string' && cur && cur.refs && cur.refs[c.ref] === c.to && !unsure.some((u) => u.ref === c.ref));
-  const res = { wake: false, reason: null, called: false, ok: true, points: [], lines: [], unsure, passed: carry };
+  const res = { wake: false, reason: null, called: false, ok: true, points: [], lines: [], unsure, passed: carry, usage: null };
   const byCode = (list) => list.slice(0, CHANGES_MAX).map((c) => changeLine(c));
   if (fresh) {
     res.wake = true;
@@ -323,6 +336,7 @@ async function triageRound({ prev = null, cur, fresh = false, enabled = true, pa
   } catch (err) {
     r = { ok: false, error: String((err && err.message) || err) };
   }
+  if (r && r.ok) res.usage = usageOf(r.stdout);
   const parsed = r && r.ok ? parseTriage(r.stdout, unsure) : null;
   if (!parsed) {
     res.ok = false;
@@ -380,6 +394,7 @@ module.exports = {
   diffOf,
   buildPrompt,
   parseTriage,
+  usageOf,
   triageRound,
   formatTriage,
   HAIKU_ARGS,

@@ -64,6 +64,7 @@ contextBridge.exposeInMainWorld('api', {
   ptyRestart: (o) => ipcRenderer.send('pty:restart', o), // { id, cols, rows, cwd?, team?, delegate?, model?, effort? }: kill, then claude --resume <id>
   ptyMem: () => ipcRenderer.invoke('pty:mem'), // -> { [tabId]: { mb, procs } } (private memory of the session's process tree)
   onPtyData: on('pty:data'),
+  stallReport: (r) => ipcRenderer.send('stall:report', r), // STALL: { ms, what } a long task of this page (src/main/stall-log.js)
   onMenuCommand: on('menu:command'), // UX4: the macOS menu's 設定… (src/main/appmenu.js) -> 'settings'
   onPtyExit: on('pty:exit'),
   onMcpNotify: on('mcp:notify'), // { tabId, kind: 'done'|'input'|'error', text }: the tab's claude called the app MCP server's notify (PROGRESS 4)
@@ -131,6 +132,11 @@ contextBridge.exposeInMainWorld('api', {
   // セッションからの依頼の上限（24 時間、依頼-414）: -> { max, near, min, maxRange, def }; set { max } -> same | null
   proposeSettings: () => ipcRenderer.invoke('propose:settings'),
   setProposeSettings: (o) => ipcRenderer.invoke('propose:setSettings', o),
+  // 予定の依頼（src/main/schedules.js）: -> [{ id, enabled, time, days, folder, text, lastRun, when }] | null
+  schedulesGet: () => ipcRenderer.invoke('schedules:get'),
+  schedulesAdd: (o) => ipcRenderer.invoke('schedules:add', o), // { time: 'HH:MM', days?: [0-6], folder, text }
+  schedulesRemove: (o) => ipcRenderer.invoke('schedules:remove', o), // { id }
+  schedulesEnable: (o) => ipcRenderer.invoke('schedules:enable', o), // { id, enabled }
   progressCheckSettings: () => ipcRenderer.invoke('progress:settings'),
   setProgressCheckSettings: (o) => ipcRenderer.invoke('progress:setSettings', o),
 

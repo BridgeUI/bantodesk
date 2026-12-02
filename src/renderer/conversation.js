@@ -561,7 +561,9 @@
         box.addEventListener('input', () => {
           box.style.height = 'auto';
           box.style.height = `${Math.min(box.scrollHeight, 160)}px`;
+          keepDraft(); // QA-DRAFT: a redraw / reload puts it back
         });
+        box.addEventListener('compositionend', () => keepDraft());
         // Enter = newline inside a cell; Ctrl+Enter sends all answers (like the composer).
         box.addEventListener('keydown', (e) => {
           if (e.isComposing || e.keyCode === 229) return;
@@ -574,6 +576,17 @@
         const cells = [...tr.children].map((c) => c.textContent.trim());
         boxes.push({ box, label: cells[0] || '', topic: tr.children[topic]?.textContent.trim() || '' });
       }
+      // QA-DRAFT (qa-drafts.js): the answers typed and not sent yet, under the table's key
+      let draftTimer = null;
+      function keepDraft() {
+        if (table.classList.contains('cv-qa-done')) return;
+        clearTimeout(draftTimer);
+        draftTimer = setTimeout(() => window.QaDrafts?.set(key, boxes.map((b) => b.box.value)), 200);
+      }
+      const dropDraft = () => {
+        clearTimeout(draftTimer);
+        window.QaDrafts?.del(key);
+      };
       const bar = h('div', 'cv-qa-bar');
       const send = h('button', 'cv-qa-send', '回答を送る');
       send.type = 'button';
@@ -595,11 +608,21 @@
       };
       const markSent = () => {
         const answers = boxes.map((b) => b.box.value);
+        dropDraft();
         qaSentSet(key, answers);
         showSent({ at: Date.now(), answers });
       };
       const prev = qaSentGet(key);
       if (prev) showSent(prev);
+      else {
+        const draft = window.QaDrafts?.get(key);
+        if (draft) {
+          boxes.forEach((b, i) => {
+            if (typeof draft.answers[i] === 'string' && draft.answers[i]) b.box.value = draft.answers[i];
+          });
+          note.textContent = '書きかけの回答を戻しました';
+        }
+      }
       const compose = () => {
         const lines = [QA_PREFIX, '', `| ${heads[0] || '#'} | ${heads[topic] || '論点'} | 回答 |`, '|---|---|---|'];
         for (const b of boxes) {

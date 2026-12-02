@@ -70,6 +70,9 @@ fs.mkdirSync(noGit);
 fs.mkdirSync(repo);
 fs.writeFileSync(path.join(noGit, 'a.txt'), 'a\n');
 
+const big = path.join(tmpRoot, 'big');
+fs.mkdirSync(big);
+
 const run = (cwd, args) =>
   new Promise((resolve, reject) => execFile('git', args, { cwd, windowsHide: true, timeout: 15000 }, (e, so) => (e ? reject(e) : resolve(so))));
 
@@ -86,6 +89,17 @@ const run = (cwd, args) =>
   await run(repo, ['commit', '-q', '-m', 'first']);
   fs.writeFileSync(path.join(repo, 'one.txt'), 'one\nmore\n');
   fs.writeFileSync(path.join(repo, 'new.txt'), 'new 1\nnew 2\n');
+
+  // a repository with more than 50 files and a few commits (the checks below no longer depend on this checkout being a git tree)
+  await run(big, ['init', '-q']);
+  await run(big, ['config', 'user.email', 'test@example.invalid']);
+  await run(big, ['config', 'user.name', 'test']);
+  await run(big, ['config', 'core.autocrlf', 'false']);
+  for (let i = 0; i < 60; i++) fs.writeFileSync(path.join(big, `f${i}.txt`), `file ${i}\n`.repeat(200));
+  await run(big, ['add', '.']);
+  await run(big, ['commit', '-q', '-m', 'many']);
+  for (let i = 0; i < 10; i++) fs.writeFileSync(path.join(big, `f${i}.txt`), `changed ${i}\n`.repeat(200));
+  await run(big, ['commit', '-q', '-a', '-m', 'second']);
 
   // --- execFileOff ----------------------------------------------------------------------------------------------
   await t('execFileOff: same result as execFile (git --version)', async () => {
@@ -105,7 +119,7 @@ const run = (cwd, args) =>
   });
   await t('execFileOff: split "\\0" gives the same parts as stdout.split on main', async () => {
     const args = ['ls-files', '-z', '-t', '--cached', '--others', '--exclude-standard'];
-    const opts = { cwd: ROOT, windowsHide: true, maxBuffer: 64 * 1024 * 1024, timeout: 15000 };
+    const opts = { cwd: big, windowsHide: true, maxBuffer: 64 * 1024 * 1024, timeout: 15000 };
     const a = await execFileOff('git', args, opts, { split: '\0' });
     const b = await oldShape('git', args, opts);
     assert.strictEqual(a.err, null);
@@ -119,8 +133,8 @@ const run = (cwd, args) =>
     assert.ok(r.lines.includes('one.txt'), JSON.stringify(r.lines));
   });
   await t('execFileOff: timeout -> err.killed, like execFile', async () => {
-    // git log -p over this repository's whole history takes far more than 1 ms
-    const opts = { cwd: ROOT, windowsHide: true, timeout: 1, maxBuffer: 256 * 1024 * 1024 };
+    // git log -p over the whole history of the fixture repository takes far more than 1 ms
+    const opts = { cwd: big, windowsHide: true, timeout: 1, maxBuffer: 256 * 1024 * 1024 };
     const a = await execFileOff('git', ['log', '-p'], opts);
     const b = await oldShape('git', ['log', '-p'], opts);
     assert.ok(a.err && a.err.killed, JSON.stringify(a.err));
@@ -128,7 +142,7 @@ const run = (cwd, args) =>
     assert.strictEqual(a.err.code, b.err.code);
   });
   await t('execFileOff: maxBuffer overflow -> same err.code as execFile', async () => {
-    const opts = { cwd: ROOT, windowsHide: true, timeout: 15000, maxBuffer: 64 };
+    const opts = { cwd: big, windowsHide: true, timeout: 15000, maxBuffer: 64 };
     const a = await execFileOff('git', ['ls-files'], opts, { split: '\n' });
     const b = await oldShape('git', ['ls-files'], opts);
     assert.ok(a.err, 'expected an error');
@@ -154,11 +168,11 @@ const run = (cwd, args) =>
     assert.deepStrictEqual(r, await oldGitRecent(repo));
     assert.strictEqual(r.length, 2);
   });
-  await t('files.js: this repository -> gitList / gitRecent same as before', async () => {
-    const g = await files.gitList(ROOT);
-    assert.deepStrictEqual(g, await oldGitList(ROOT));
+  await t('files.js: a repository of 60 files -> gitList / gitRecent same as before', async () => {
+    const g = await files.gitList(big);
+    assert.deepStrictEqual(g, await oldGitList(big));
     assert.ok(g.files.length > 50);
-    assert.deepStrictEqual(await files.gitRecent(ROOT), await oldGitRecent(ROOT));
+    assert.deepStrictEqual(await files.gitRecent(big), await oldGitRecent(big));
   });
   await t('files.js: folder without git -> gitList null, gitRecent [] (as before)', async () => {
     assert.strictEqual(await oldGitList(noGit), null);

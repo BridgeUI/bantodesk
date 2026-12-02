@@ -15,7 +15,7 @@ const models = require('./models');
 const Labels = require('../renderer/labels'); // words / headings shared with the screens (UIUX U1, docs/ui-copy.md)
 const { isInside, norm } = require('./sessions');
 
-const CLAUDE_MD_VERSION = 39; // 39: モデルと effort を kind ごとの既定に（MODEL-KIND: implement・verify は sonnet、research は opus、失敗の振り直しで opus に上げる）。38: UX11 の見張り（実行中のまま黙る → interrupt、前提の失敗、outbox の失敗、心拍 heartbeat.json、カードの見立て outlook）。37: 上限を超えた propose は依頼に hold（note「上限を超えた propose」）で入る（failed/ は形の誤りと出し過ぎだけ）。36:見回りの検出（アプリがコードで見つけた止まり方 7 種の行と打ち手）。35: 使い方の集計を月に 1 回読んで 1 件の提案に（UA2）。34: 識別子を bantodesk に（BN3、docs/naming.md 3.3: 先頭の印、.bantodesk/outbox）。33: アプリの表示の名前を BantoDesk に（BN1、docs/naming.md 3.2）。32: 画面の語「あなたの番」→「要対応」（UXW）に合わせる（前の版の語も同じ意味と 1 行）。31: 見回りはアプリが 5 分ごと（設定）・前さばきは haiku、ルーターは自分の定期の見回り（CronCreate）を置かない（PM1 段 1）。30: サブエージェントのモデルの使い分け（PM1 段 2）と終わらない待ちの誤報の見込み。29: カードからの順番の見直しは reorder で片付ける。28: UX9 (qa と route を同じ回に・asking で待たない・提案の既定の案と期限・前決めの許可)
+const CLAUDE_MD_VERSION = 41; // 41: outbox の古いファイルは日付のフォルダでなく outbox/log/<YYYY-MM>.jsonl に 1 行で残して消える（OBX-TIDY）。40: 指示文に skill の名前を書く（案 C、.claude/skills/bantodesk-*。守りは前置きにも残す）。39: モデルと effort を kind ごとの既定に（MODEL-KIND: implement・verify は sonnet、research は opus、失敗の振り直しで opus に上げる）。38: UX11 の見張り（実行中のまま黙る → interrupt、前提の失敗、outbox の失敗、心拍 heartbeat.json、カードの見立て outlook）。37: 上限を超えた propose は依頼に hold（note「上限を超えた propose」）で入る（failed/ は形の誤りと出し過ぎだけ）。36:見回りの検出（アプリがコードで見つけた止まり方 7 種の行と打ち手）。35: 使い方の集計を月に 1 回読んで 1 件の提案に（UA2）。34: 識別子を bantodesk に（BN3、docs/naming.md 3.3: 先頭の印、.bantodesk/outbox）。33: アプリの表示の名前を BantoDesk に（BN1、docs/naming.md 3.2）。32: 画面の語「あなたの番」→「要対応」（UXW）に合わせる（前の版の語も同じ意味と 1 行）。31: 見回りはアプリが 5 分ごと（設定）・前さばきは haiku、ルーターは自分の定期の見回り（CronCreate）を置かない（PM1 段 1）。30: サブエージェントのモデルの使い分け（PM1 段 2）と終わらない待ちの誤報の見込み。29: カードからの順番の見直しは reorder で片付ける。28: UX9 (qa と route を同じ回に・asking で待たない・提案の既定の案と期限・前決めの許可)
 // BN3: the first line reads "<!-- bantodesk manager vN -->"; the former "agent-terminal manager vN" is still read (compat)
 const VERSION_RE = /<!--\s*(?:bantodesk|agent-terminal) manager v(\d+)\s*-->/; // BN3 compat
 const USER_MARKER = '<!-- ここから下は自由に追記できます（アプリはこの行より下を書き換えません） -->';
@@ -106,6 +106,10 @@ function claudeMd(managerDir) {
 - 振り分けたセッションは Agent Teams が有効で、サブエージェントやチームに分担するよう前置きされて始まる。
   並行できる部分（調べもの、差分のレビュー、動作確認、独立した実装）があれば、指示文の「やること」で分けて書き、
   どこを並行にできるかを明示する（同じファイルを同時に直させない、ポートと user-data-dir は分ける）。
+- 指示文の「守ること」には、そのフォルダの .claude/skills/ にある skill の名前を書いて、守る手順をそこに任せてよい（指示文が短くなる）。
+  使える skill: bantodesk-sec5-rewrite（SEC5 の書き直し）、bantodesk-stable-check（stable の確認の回し方）、bantodesk-research-proposal（調べと案の型・propose の書式）。
+  書き方の例「守ること: SEC5 は skill bantodesk-sec5-rewrite、stable の確認は skill bantodesk-stable-check に従う」。skill は読まれないことがあるので、
+  下のセキュリティの決まりの要点（SEC5 の書き直しの 1 行を含む）は、skill の名前を書いたうえでも指示文に 1〜2 行で残す。skill が無いフォルダ（.claude/skills/ が無い）では、決まりを今までどおり指示文に書く。
 - セキュリティの決まり（EDR などのエンドポイントの監視に疑われない設計。docs/security.md）。あなた自身も守り、指示文の「守ること」に必ず書く:
   PowerShell の Add-Type・実行時のコンパイル（C# などをその場でビルドして読み込む）・一時フォルダへの DLL の書き出しをしない。
   netstat を手で打たない（ポートの空きは自分で listen を試して確かめ、塞がっていれば別のポートを使う）。
@@ -389,7 +393,7 @@ function claudeMd(managerDir) {
 ## 報告（outbox）
 \`${out}\` に JSON ファイルを 1 アクション 1 ファイルで書く（名前は例 \`20261103-120000-route.json\`）。
 アプリが処理し、\`outbox/done/\` に移す。不正なものは \`outbox/failed/\` に移り、理由が \`.error.txt\` に残る。
-\`outbox/done/\` の 2 日より古いファイルは \`outbox/done/<YYYY-MM-DD>/\` に移る。\`outbox/done/\` を丸ごと一覧しない（結果は名前を指定して読む）。
+\`outbox/done/\` の 2 日より古いファイル（\`outbox/failed/\` は 14 日）は、1 件 1 行で \`outbox/log/<YYYY-MM>.jsonl\` に残して消える。\`outbox/done/\` を丸ごと一覧しない（結果は名前を指定して読む。古い結果は log を grep する）。
 
 - 振り分け: \`{ "type": "route", "itemId": "<依頼の id、無ければ null>", "folder": "<絶対パス>", "title": "<20 字程度の見出し>", "text": "<指示文>" }\`
   → そのフォルダのバックログに新しいセッションの項目として積まれ、依頼の項目は routed になる。結果（.result.json）に no（「AT-12」）が入る。
@@ -1301,60 +1305,20 @@ async function processOutboxFile(file, ctx) {
   return res;
 }
 
-// AT-202: outbox/done grew to so many files that listing it took minutes (the ルーター's `ls outbox/done`). Files older
-// than DONE_KEEP_MS move into done/<YYYY-MM-DD>/ (their own mtime's day), so done/ keeps about two days of files and
-// a recent `<name>.result.json` stays where the ルーター reads it. Runs in the background, one file at a time, through a
-// streamed listing (no array of every name). -> { moved, kept, failed }
-const DONE_KEEP_MS = 2 * 24 * 3600 * 1000;
+// AT-202 / OBX-TIDY (src/main/outbox-tidy.js): files of outbox/done older than DONE_KEEP_MS (and of outbox/failed older
+// than 14 days) go as one line each into outbox/log/<YYYY-MM>.jsonl and are removed; the former day folders
+// done/<YYYY-MM-DD>/ are folded the same way. done/ keeps about two days of files, where the ルーター reads a recent
+// `<name>.result.json`. -> { logged, kept, failed, prunedLogs }
+const outboxTidy = require('./outbox-tidy');
+const DONE_KEEP_MS = outboxTidy.DONE_KEEP_MS;
 const OUTBOX_POLL_MS = 2000;
-const DAY_DIR_RE = /^\d{4}-\d{2}-\d{2}$/;
-const dayOf = (ms) => {
-  const d = new Date(ms);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-};
-async function archiveDone(managerDir, { now = Date.now(), keepMs = DONE_KEEP_MS, max = Infinity } = {}) {
-  const done = path.join(managerDir, 'outbox', 'done');
-  const res = { moved: 0, kept: 0, failed: 0 };
-  let dir;
-  try {
-    dir = await fs.promises.opendir(done);
-  } catch {
-    return res;
-  }
-  const made = new Set();
-  try {
-    for await (const ent of dir) {
-      if (res.moved >= max) break;
-      if (!ent.isFile()) continue; // the day folders
-      const file = path.join(done, ent.name);
-      try {
-        const st = await fs.promises.stat(file);
-        if (now - st.mtimeMs < keepMs) {
-          res.kept++;
-          continue;
-        }
-        const day = path.join(done, dayOf(st.mtimeMs));
-        if (!made.has(day)) {
-          await fs.promises.mkdir(day, { recursive: true });
-          made.add(day);
-        }
-        let dest = path.join(day, ent.name);
-        if (fs.existsSync(dest)) dest = path.join(day, `${Date.now()}-${ent.name}`);
-        await fs.promises.rename(file, dest);
-        res.moved++;
-      } catch {
-        res.failed++; // gone meanwhile / held open: the next run tries again
-      }
-    }
-  } finally {
-    await dir.close().catch(() => {});
-  }
-  return res;
+function archiveDone(managerDir, opts = {}) {
+  return outboxTidy.tidyOutbox(path.join(managerDir, 'outbox'), { ...opts, ...(opts.keepMs !== undefined ? { doneKeepMs: opts.keepMs } : {}) });
 }
 
 // Watches manager/outbox/*.json (existing files are processed at start). Files are handled one at a time; one that
 // takes longer than limits.outbox() (AT-202: a slow disk step) no longer holds back the files after it (it still
-// finishes and moves itself). outbox/done is tidied at the start and then every 6 h (archiveDone).
+// finishes and moves itself). outbox/done and outbox/failed are tidied 30 s after the start and then every 6 h (archiveDone).
 function watchOutbox(managerDir, ctx, { chokidar }) {
   const outbox = path.join(managerDir, 'outbox');
   let chain = Promise.resolve();
@@ -1363,7 +1327,7 @@ function watchOutbox(managerDir, ctx, { chokidar }) {
     if (tidying) return;
     tidying = true;
     archiveDone(managerDir)
-      .then((r) => r.moved && console.log(`[manager] outbox/done: ${r.moved} old files moved into day folders`))
+      .then((r) => r.logged && console.log(`[manager] outbox: ${r.logged} old files folded into outbox/log/`))
       .catch((err) => console.warn('[manager] outbox/done tidy', err))
       .then(() => (tidying = false));
   };
@@ -1393,32 +1357,30 @@ function watchOutbox(managerDir, ctx, { chokidar }) {
   // the top of outbox/ (its *.json only, never done/) every OUTBOX_POLL_MS picks up a file whose size did not change
   // since the last look and that is at least 1 s old (written completely).
   let sizes = new Map();
-  const poll = () => {
-    let names;
+  let polling = false;
+  // STALL-1 (src/main/dirlook.js): the synchronous look runs on a worker thread (not main, not the thread pool)
+  const poll = async () => {
+    if (polling) return;
+    polling = true;
     try {
-      names = fs.readdirSync(outbox);
-    } catch {
-      return;
-    }
-    const now = Date.now();
-    const next = new Map();
-    for (const n of names) {
-      if (!/\.json$/i.test(n)) continue;
-      const f = path.resolve(outbox, n);
-      if (queued.has(f)) continue;
-      let st;
-      try {
-        st = fs.statSync(f);
-      } catch {
-        continue;
+      const [r] = await require('./dirlook').look([outbox], { match: /\.json$/i });
+      if (!r || !r.ok) return;
+      const now = Date.now();
+      const next = new Map();
+      for (const fi of r.files) {
+        const f = path.resolve(outbox, fi.name);
+        if (queued.has(f)) continue;
+        next.set(f, fi.size);
+        if (sizes.get(f) === fi.size && now - fi.mtimeMs >= 1000) enqueue(f);
       }
-      if (!st.isFile()) continue;
-      next.set(f, st.size);
-      if (sizes.get(f) === st.size && now - st.mtimeMs >= 1000) enqueue(f);
+      sizes = next;
+    } catch (err) {
+      console.warn('[manager] outbox look', err && err.message);
+    } finally {
+      polling = false;
     }
-    sizes = next;
   };
-  const pollTimer = setInterval(poll, OUTBOX_POLL_MS);
+  const pollTimer = setInterval(() => void poll(), OUTBOX_POLL_MS);
   if (pollTimer.unref) pollTimer.unref();
   const close = watcher.close.bind(watcher);
   watcher.close = () => {

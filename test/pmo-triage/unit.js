@@ -174,6 +174,12 @@ async function main() {
   const pc = fs.readFileSync(path.join(root, 'src', 'main', 'progress-check.js'), 'utf8');
   ok('M4 progress-check.js uses triage.runClaude (no own spawn)', /triage\.runClaude\(/.test(pc) && !/require\('child_process'\)/.test(pc));
   const tsrc = fs.readFileSync(path.join(root, 'src', 'main', 'triage.js'), 'utf8');
+  {
+    const u = T.usageOf(JSON.stringify({ total_cost_usd: 0.0003, usage: { input_tokens: 2, output_tokens: 300, cache_read_input_tokens: 560, cache_creation_input_tokens: 973 } }));
+    ok('M7 usageOf reads cache_read / cache_creation / cost, null when absent', u && u.cacheRead === 560 && u.cacheCreate === 973 && u.costUsd === 0.0003 && T.usageOf('{}') === null && T.usageOf('x') === null, JSON.stringify(u));
+    const p = T.buildPrompt([{ ref: 'b:x|1', from: 'active', to: 'pending', name: 'n' }], ['c']);
+    ok('M8 buildPrompt: fixed instructions come before changes and context', p.indexOf('決まり:') < p.indexOf('## 変化') && p.indexOf('## 変化') < p.indexOf('## いまの様子'));
+  }
   ok('M5 no shell, no windowsHide, no --bare in triage.js', !/shell:\s*true/.test(tsrc) && !/windowsHide:\s*true/.test(tsrc) && !T.HAIKU_ARGS.includes('--bare'));
   const manager = require(path.join(root, 'src', 'main', 'manager.js'));
   const md = fs.readFileSync(path.join(root, 'src', 'main', 'manager.js'), 'utf8');

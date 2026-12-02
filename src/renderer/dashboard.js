@@ -377,13 +377,24 @@
   const qaForBacklog = (folder, id) => qaEntries.find((e) => e.itemId === id && e.folder && key(e.folder) === key(folder)) || null;
   const qaForInbox = (id) => qaEntries.find((e) => e.inboxId === id && !e.folder) || null;
   const qaSig = (e) => e.rows.map((r) => `${r.topic}\u0000${r.question}`).join('\u0001');
+  // QA-DRAFT (qa-drafts.js): a draft also lives in localStorage (a reload / the restart after an update keeps it), and
+  // when the ルーター changes the rows, the answer of a row that is still there (same topic and question) is kept.
+  const qaRowKey = (r) => `${r.topic}\u0000${r.question}`;
   function qaDraft(e) {
     let d = qaDrafts.get(e.key);
     if (!d || d.sig !== qaSig(e)) {
-      d = { sig: qaSig(e), answers: e.rows.map((r) => r.answer || '') };
+      const saved = d ? { answers: d.answers, rows: d.rows } : window.QaDrafts?.get(`dash:${e.key}`);
+      const typed = new Map();
+      if (saved && Array.isArray(saved.rows)) saved.rows.forEach((rk, i) => saved.answers[i] && typed.set(rk, saved.answers[i]));
+      d = { sig: qaSig(e), rows: e.rows.map(qaRowKey), answers: e.rows.map((r) => typed.get(qaRowKey(r)) || r.answer || '') };
       qaDrafts.set(e.key, d);
     }
     return d;
+  }
+  let qaKeepTimer = null;
+  function qaKeep(e, d) {
+    clearTimeout(qaKeepTimer);
+    qaKeepTimer = setTimeout(() => window.QaDrafts?.set(`dash:${e.key}`, d.answers, d.rows), 200);
   }
 
   function qaMark(e) {
@@ -432,9 +443,11 @@
       box.addEventListener('input', () => {
         d.answers[i] = box.value;
         qaNotes.delete(e.key);
+        qaKeep(e, d);
       });
       box.addEventListener('compositionend', () => {
         d.answers[i] = box.value;
+        qaKeep(e, d);
       });
       box.addEventListener('keydown', (ev) => {
         if (ev.isComposing || ev.keyCode === 229) return;
@@ -460,6 +473,8 @@
         console.error(err);
       }
       if (res) {
+        clearTimeout(qaKeepTimer);
+        window.QaDrafts?.del(`dash:${e.key}`);
         qaDrafts.delete(e.key);
         qaOpen.delete(e.key);
         qaNotes.delete(e.key);
