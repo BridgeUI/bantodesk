@@ -64,6 +64,7 @@ contextBridge.exposeInMainWorld('api', {
   ptyRestart: (o) => ipcRenderer.send('pty:restart', o), // { id, cols, rows, cwd?, team?, delegate?, model?, effort? }: kill, then claude --resume <id>
   ptyMem: () => ipcRenderer.invoke('pty:mem'), // -> { [tabId]: { mb, procs } } (private memory of the session's process tree)
   onPtyData: on('pty:data'),
+  desktopHandoff: (o) => ipcRenderer.invoke('desktop:handoff', o), // DESK1: { sessions: [{ id, name }] } -> { ok, sessionId?, answer?, step?, error? }
   stallReport: (r) => ipcRenderer.send('stall:report', r), // STALL: { ms, what } a long task of this page (src/main/stall-log.js)
   onMenuCommand: on('menu:command'), // UX4: the macOS menu's 設定… (src/main/appmenu.js) -> 'settings'
   onPtyExit: on('pty:exit'),

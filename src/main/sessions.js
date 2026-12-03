@@ -8,6 +8,7 @@ const models = require('./models');
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const WORKTREE_RE = /^[A-Za-z0-9._-]{1,40}$/;
 const norm = (p) => path.resolve(p).toLowerCase();
+const RECENT_MS = 2 * 60 * 1000; // DESK2 (history: recent)
 const encode = (p) => p.replace(/[^A-Za-z0-9]/g, '-');
 
 function isInside(child, parent) {
@@ -197,9 +198,11 @@ function history(workDir, isOpen = () => false, { root = projectsDir, limit = 60
       mtime: Math.round(x.mtime),
       size: x.size,
       open: !!isOpen(x.id),
+      // DESK2: written within RECENT_MS and not open in this app: maybe still running elsewhere (Claude アプリ・ターミナル)
+      recent: !isOpen(x.id) && Date.now() - x.mtime < RECENT_MS,
     });
   }
   return out;
 }
 
-module.exports = { saveTabs, savedTabs, sanitizeTabs, history, isInside, encode, norm, UUID_RE, WORKTREE_RE };
+module.exports = { saveTabs, savedTabs, sanitizeTabs, history, readHead, isInside, encode, norm, UUID_RE, WORKTREE_RE };

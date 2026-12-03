@@ -1053,6 +1053,72 @@ ipcMain.handle('sessions:saved', (e) => {
   if (s && s.temp) return tempSavedTabs(s);
   return s ? sessions.savedTabs(userFile('sessions.json'), s.workDir) : [];
 });
+// DESK1 (src/main/desktop-handoff.js): 「このプロジェクトを Claude アプリで続ける」. The window has stopped the folder's
+// sessions; { sessions: [{ id, name }] } -> a memo of them + the backlog + PROGRESS.md, one new session made with it
+// (claude -p --session-id) and opened in the Claude desktop app (claude --desktop --resume).
+// -> { ok, sessionId?, answer?, step?, error? }
+let deskBusy = false;
+ipcMain.handle('desktop:handoff', async (e, o) => {
+  const s = stateOf(e);
+  if (!s || s.role === 'manager' || s.temp) return { ok: false, error: 'not allowed' };
+  if (deskBusy) return { ok: false, error: 'ほかの引き継ぎが進行中です' };
+  deskBusy = true;
+  try {
+    const dh = require('./main/desktop-handoff');
+    const list = (o && Array.isArray(o.sessions) ? o.sessions : []).filter((x) => x && typeof x.id === 'string' && sessions.UUID_RE.test(x.id)).slice(0, 30);
+    const data = { folder: s.workDir };
+    data.sessions = dh.sessionData(list.map((x) => ({ id: x.id, name: String(x.name || '').slice(0, 120) })), { find: (id) => transcript.findTranscript(id), head: (f) => sessions.readHead(f) });
+    try {
+      const st = await backlog.getBacklog(userFile('backlog'), s.workDir);
+      data.items = (st.items || []).filter((it) => it.status === 'pending' || it.status === 'active').map((it) => ({ no: it.no || '', title: it.title || it.text, status: it.status === 'active' ? '対応中' : '待ち' }));
+    } catch {
+      data.items = [];
+    }
+    try {
+      const pr = progressFile.readProgress(s.workDir);
+      data.rows = ((pr && pr.rows) || []).filter((r) => r.state !== '完了');
+    } catch {
+      data.rows = [];
+    }
+    const memo = dh.buildMemo(data);
+    const program = triage.claudeProgram(claudeCmd);
+    // claude --desktop needs a terminal: a pty of the pty host, ended when claude ends (or killed after timeoutMs)
+    const openFn = (file, args, { cwd, env, timeoutMs }) =>
+      new Promise((resolve) => {
+        let out = '';
+        let t;
+        try {
+          // a plain copy (process.env cannot be cloned to the pty host), without an outer Claude session's markers (spawnPty)
+          const plain = {};
+          for (const [k, v] of Object.entries(env || {})) if (typeof v === 'string' && !INHERITED_SESSION_ENV.includes(k)) plain[k] = v;
+          t = ptyProxy.spawn(file, args, { name: 'xterm-256color', cols: 120, rows: 30, cwd, env: plain, useConpty: true });
+        } catch (err) {
+          return resolve({ ok: false, error: String((err && err.message) || err).slice(0, 200) });
+        }
+        const timer = setTimeout(() => {
+          try {
+            t.kill();
+          } catch {}
+          resolve({ ok: false, error: `timeout: ${out.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').trim().slice(-200)}` });
+        }, timeoutMs);
+        t.onData((d) => {
+          if (out.length < 8000) out += d;
+        });
+        t.onExit(({ exitCode, error }) => {
+          clearTimeout(timer);
+          const text = out.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').trim().slice(-300);
+          resolve(exitCode === 0 ? { ok: true, output: text } : { ok: false, error: `exit ${exitCode}: ${error || text}` });
+        });
+      });
+    const r = await dh.run({ folder: s.workDir, memo, program, runClaude: triage.runClaude, openFn });
+    if (!r.ok) console.warn('[desktop-handoff]', r.step, r.error);
+    return r;
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err).slice(0, 200) };
+  } finally {
+    deskBusy = false;
+  }
+});
 ipcMain.handle('sessions:history', (e) => {
   const s = stateOf(e);
   return s ? sessions.history(s.workDir, isOpenAnywhere) : [];

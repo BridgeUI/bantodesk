@@ -72,7 +72,7 @@ class HostedPty {
   }
   _ended(exitCode, signal, error) {
     if (this.exited) return;
-    this.exited = { exitCode, signal };
+    this.exited = { exitCode, signal, ...(error ? { error: String(error).slice(0, 300) } : {}) }; // DESK1: why a spawn failed
     if (error) console.warn('[ptyproxy] pty ended:', error);
     this._ready(this.pid);
     for (const cb of [...this._exit]) {

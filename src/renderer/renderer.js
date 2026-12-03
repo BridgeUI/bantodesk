@@ -5194,6 +5194,7 @@ function historyItem(it) {
   if (note) meta.append(h('span', 'hist-cwd', note));
   if (here) meta.append(h('span', 'hist-badge', '開いています'));
   else if (it.open) meta.append(h('span', 'hist-badge other', '他のウィンドウ'));
+  else if (it.recent) meta.append(h('span', 'hist-badge other', 'ほかで使用中かも')); // DESK2
   row.append(meta);
   row.title = [it.title, it.firstPrompt, it.cwd].filter(Boolean).join('\n');
   if (!here && it.open) row.classList.add('disabled');
@@ -5204,6 +5205,8 @@ function historyItem(it) {
       return;
     }
     if (it.open) return;
+    // DESK2: the same session running in two places writes one record from both sides
+    if (it.recent && !window.confirm('このセッションは 2 分以内に更新されています。Claude アプリやターミナルで開いたままなら、先にそちらを閉じてください。\n\nここで開きますか？')) return;
     closeMenu(false);
     createTab({
       id: it.id,
@@ -5523,6 +5526,7 @@ const COMMAND_RUN = {
   editFile: () => safe(() => api.editPick?.()), // 19: a working copy in its own edit window
   backlog: () => showQueueAtHome(), // UX15: the home on this folder (was the バックログ panel)
   history: () => openMenu(),
+  desktop: () => void desktopHandoff(), // DESK1
   newSession: () => safe(() => window.Dashboard?.newSession?.()),
   tempSession: () => safe(() => api.tempOpen?.()), // new temporary-session window (roadmap 9)
   folder: () => api.openPicker(),
@@ -5532,8 +5536,44 @@ const COMMAND_RUN = {
   settings: () => safe(() => window.Settings?.open?.()),
   cheatsheet: () => safe(() => window.CheatSheet?.toggle?.()),
 };
+// DESK1 (src/main/desktop-handoff.js): 「このプロジェクトを Claude アプリで続ける」. Every session of this folder is stopped
+// (resting, its auto send off so a waiting item does not wake it), then main puts their state, the backlog and PROGRESS.md
+// into one memo, makes one new session with it and opens that in the Claude desktop app. The old sessions stay as resting
+// tabs (opening one resumes it here again).
+let deskRunning = false;
+async function desktopHandoff() {
+  if (deskRunning || info.role === 'manager' || info.temp) return;
+  const list = [...tabs.values()].filter((t) => t && t.id && !t.handedOff);
+  const busy = list.filter((t) => !t.exited && safe(() => restartBusy(t), []).length);
+  if (busy.length) {
+    window.alert(`応答中・確認待ちのセッションがあります: ${busy.map((t) => t.label).join('、')}\n終わってからもう一度選んでください。`);
+    return;
+  }
+  const n = list.length;
+  const msg = `このフォルダのセッション ${n} 件を止め、それぞれの状況・残っている作業・PROGRESS.md を 1 つの引き継ぎにまとめて、Claude アプリの新しいセッションで続けます。\n\n止めたセッションはタブに残り、開くとここで再開します（自動で送る はオフにします）。\n引き継ぎの作成に 1 ターン分の claude の呼び出しを使います。続けますか？`;
+  if (!window.confirm(msg)) return;
+  deskRunning = true;
+  try {
+    for (const t of list) {
+      safe(() => window.Backlog?.setAuto?.(t.id, false, { why: 'user', at: Date.now() }));
+      if (!t.exited) restTab(t, 'idle', { by: 'hand' });
+    }
+    // wait until their claude processes are gone (main checks the tree), at most 15 s
+    await Promise.race([Promise.all(list.map((t) => Promise.resolve(t.stopTree).catch(() => null))), new Promise((r) => setTimeout(r, 15000))]);
+    toast('Claude アプリへ引き継いでいます…（引き継ぎのセッションを作っています）', { ms: 8000 });
+    const r = await api.desktopHandoff({ sessions: list.map((t) => ({ id: t.id, name: t.label })) });
+    if (r && r.ok) toast('Claude アプリで開きました。続きはアプリのセッションで進めてください。', { ms: 8000 });
+    else {
+      const step = r && r.step === 'open' ? 'Claude アプリで開けませんでした（Claude Code 2.1.285 以降・アプリへのサインインが要ります）' : '引き継ぎのセッションを作れませんでした';
+      window.alert(`${step}\n${(r && r.error) || ''}${r && r.sessionId ? `\n\nセッション ID: ${r.sessionId}\nターミナルで claude --desktop --resume ${r.sessionId} でも開けます。` : ''}`);
+    }
+  } finally {
+    deskRunning = false;
+  }
+}
 // the palette shows an operation only where it can run now
 const COMMAND_OK = {
+  desktop: () => info.role !== 'manager' && !info.temp && tabs.size > 0,
   terminal: () => (PLACE() === 'home' ? !!safe(() => window.SessionView?.current?.()?.owned, false) : !!tabs.get(activeId)?.conv),
   closeTab: () => !!tabs.get(activeId),
   cycleTab: () => tabs.size > 1,

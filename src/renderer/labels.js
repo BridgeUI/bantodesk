@@ -303,6 +303,7 @@
     { id: 'editFile', label: 'ファイルを編集…（作業用コピーで直して書き戻す）', where: 'all', words: '直す 編集 edit' },
     { id: 'backlog', keys: 'mod+shift+B', label: 'ホームでこのフォルダの待ちを見る', where: 'work', sheet: true, words: '待ち バックログ キュー' }, // UX15（旧 待ちの一覧）
     { id: 'history', keys: 'mod+shift+H', label: 'セッション履歴・新しいセッションの種類', where: 'work', sheet: true, words: 'チーム ワークツリー 再開' },
+    { id: 'desktop', label: 'このプロジェクトを Claude アプリで続ける', where: 'work', words: 'Claude Desktop デスクトップ アプリ 引き継ぎ 移す' }, // DESK1
     { id: 'newSession', label: '新しいセッション（フォルダを開く・新しい作業）', where: 'home', words: 'フォルダ 作業' },
     { id: 'tempSession', keys: 'mod+shift+N', label: '一時セッション（別ウィンドウ）', where: 'all', sheet: true },
     { id: 'folder', keys: 'mod+shift+O', label: 'フォルダを切り替え', where: 'all', sheet: true },
