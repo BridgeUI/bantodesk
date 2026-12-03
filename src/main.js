@@ -660,6 +660,11 @@ function spawnPty(state, id, cols, rows, launch, cwd, opts = {}) {
 
 const stateOf = (e) => windows.get(e.sender.id);
 // STALL: a window's long task (renderer.js) -> <userData>/logs/stalls.jsonl
+// PMO1 A: the ルーター window closed a second live session -> 「ルーターの記録」
+ipcMain.on('pmo:extraClosed', (e, o) => {
+  if (stateOf(e)?.role !== 'manager') return;
+  pmoLog({ type: 'pmo-extra-closed', tabId: String((o && o.tabId) || '').slice(0, 64), resident: String((o && o.resident) || '').slice(0, 64) });
+});
 ipcMain.on('stall:report', (e, r) => stallLog.fromWindow(stateOf(e)?.role || 'project', r));
 const clampSize = (n) => Math.min(500, Math.max(2, Number.isFinite(n) ? Math.floor(n) : 80));
 
@@ -2243,6 +2248,14 @@ async function patrolGaps(now, backlogs, gs = {}) {
   findings.push(...dr.findings);
   // (8) proposals past their 期限 with no answer
   if (notices) findings.push(...patrolGapsMod.findDeadlines(notices.list(), { now }));
+  // (9) PMO1 C: 保留 rows of PROGRESS.md with no door in the dashboard (no open QA, no open request of the folder)
+  const entryOf = (folder) => {
+    const k = norm(folder);
+    const openQa = !!qa && qa.list().some((e) => e.status === 'open' && e.folder && norm(e.folder) === k);
+    const openReq = inbox.get().items.some((i) => (i.status === 'new' || i.status === 'asking') && ((i.folder && norm(i.folder) === k) || (i.origin && i.origin.folder && norm(i.origin.folder) === k)));
+    return openQa || openReq;
+  };
+  findings.push(...patrolGapsMod.findHeldNoEntry(backlogs.filter((b) => b && b.progress && !isManagerDir(b.folder)).map((b) => ({ folder: b.folder, held: b.progress.held || [], heldCount: b.progress.heldCount || 0 })), entryOf));
   const decision = patrolGapsMod.decide(findings, gs.reported || []);
   return { findings, decision, held: hp.held, state: { reported: decision.keys, notStart: ns.seen, dirty: dr.since, proposeSeen: hp.seen } };
 }
@@ -2593,6 +2606,7 @@ async function runReview() {
       templateFile: REVIEW_TEMPLATE_FILE,
       idleMs: envMs('AGENT_TERMINAL_REVIEW_IDLE_MS'),
       graceMs: envMs('AGENT_TERMINAL_REVIEW_GRACE_MS'),
+      heldOf: (folder) => (progressFile.progressSummary(folder) || {}).heldCount || 0, // PMO1 C
       onAction: onReviewAction,
     });
   } catch (err) {
@@ -2604,7 +2618,7 @@ async function runReview() {
     reviewAgain = false;
   }
 }
-function onReviewAction(action, { folder, round, queued, proposals, item }) {
+function onReviewAction(action, { folder, round, queued, proposals, item, held }) {
   const name = path.basename(folder);
   if (action === 'queue' && queued) {
     const bi = queued.item;
@@ -2618,6 +2632,10 @@ function onReviewAction(action, { folder, round, queued, proposals, item }) {
   } else if (action === 'all-done') {
     pmoLog({ type: 'all-done', folder, round });
     notifyManager(`${name}: 見直しで次の作業が出なかったので「すべて完了」にした（新しい依頼が来たら外れる）`);
+  } else if (action === 'held') {
+    // PMO1 C: the review found nothing more, but PROGRESS.md has 保留 rows: not 「すべて完了」
+    pmoLog({ type: 'review-held', folder, round, held: held || 0 });
+    notifyManager(`${name}: 見直しで次の作業は出なかったが、PROGRESS.md に保留が ${held || 0} 行あるので「すべて完了」にしなかった。各行の答えを待つ入口（未回答の qa か、仮説つきの proposal）を作ってユーザーに聞く`);
   } else if (action === 'reviewed') {
     pmoLog({ type: 'reviewed', folder, round, count: (proposals || []).length });
   } else if (action === 'stop') {
@@ -3770,8 +3788,13 @@ async function checkHeartbeat() {
     const now = Date.now();
     const items = (await backlog.getBacklog(userFile('backlog'), managerDir)).items || [];
     const pmoTabs = widget.sessionsSnapshot().filter((x) => x.role === 'manager');
-    const pmo = (pmoTabs.find((x) => !x.t.rest && x.t.status !== 'exited') || pmoTabs[0]) || null;
+    // PMO1 A: the resident session the window names (tabState resident), else as before
+    const pmo = (pmoTabs.find((x) => x.t.resident) || pmoTabs.find((x) => !x.t.rest && x.t.status !== 'exited') || pmoTabs[0]) || null;
     const hb = lookout.heartbeat({ items, inboxNew: inbox.get().items.filter((i) => i.status === 'new').length, pmo: pmo && pmo.t, now, staleMs: heartStaleMs() });
+    // PMO1 A: the resident session's id (the ルーター checks it is the one that gets the requests) and how many of its
+    // sessions are live (more than 1: the window is closing the extra one)
+    hb.residentTab = pmo && pmo.t && pmo.t.id ? String(pmo.t.id) : null;
+    hb.liveSessions = pmoTabs.filter((x) => x.t.status !== 'exited' && !x.t.rest).length;
     const quiet = !!(pmo && waits.runningOf(pmo.t, { now, runningSince: 0, quietMs: runQuietMs() }));
     const allowed = Nonstop.wakeAllowed(heartWakes, now);
     const gapOk = now - (heartWakes[heartWakes.length - 1] || 0) >= Math.min(5 * 60_000, heartStaleMs()); // not again the next minute

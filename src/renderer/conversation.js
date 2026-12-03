@@ -844,6 +844,14 @@
       noticeT = setTimeout(() => { notice.hidden = true; }, 5000);
     };
     conv.showNotice = showNotice;
+    // PMO1: a line that stays (the ルーター's window: 「このセッションには依頼が届きません」 on a session that is not the resident one)
+    const band = h('div', 'cv-notice cv-band');
+    band.hidden = true;
+    dock.insertBefore(band, inputRow);
+    conv.setBand = (text) => {
+      band.textContent = text || '';
+      band.hidden = !text;
+    };
     const submit = () => {
       const comp = conv.composer;
       if (comp ? comp.isEmpty() : !input.value.trim()) return;

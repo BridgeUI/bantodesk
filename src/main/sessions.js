@@ -35,6 +35,8 @@ function sanitizeTabs(tabs) {
       label: typeof t.label === 'string' ? t.label.slice(0, 200) : '',
       manualLabel: !!t.manualLabel,
       cwd: typeof t.cwd === 'string' ? t.cwd : '',
+      ...(typeof t.baseCwd === 'string' && t.baseCwd ? { baseCwd: t.baseCwd } : {}), // PMO1 B
+      ...(t.resident === true ? { resident: true } : {}), // PMO1 A: the ルーター's resident session
       worktree: typeof t.worktree === 'string' && WORKTREE_RE.test(t.worktree) ? t.worktree : null,
       team: t.team === true, // Agent Teams session: resumed with teams enabled
       delegate: t.delegate === true, // started for a routed item: resumed with the delegation prompt

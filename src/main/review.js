@@ -65,6 +65,7 @@ function fresh(folder, now) {
 //   action: 'none' | 'baseline' (first look: only work finished from now on counts) | 'wait' (idle timer started / reset)
 //   | 'queue' (put review number `round` on it) | 'all-done' | 'reviewed' (the review proposed `proposals`) | 'review-failed'
 //   | 'stop' (MAX_ROUNDS reviews in a row; tell the ルーター) | 'clear' (new work: the mark is taken off)
+//   | 'held' (PMO1 C: it would be all-done, but PROGRESS.md has 保留 rows (o.held): no 「すべて完了」, the ルーター is told)
 function decide(st, items, inboxItems, o = {}) {
   const now = o.now ?? Date.now();
   const idleMs = o.idleMs ?? IDLE_MS;
@@ -83,6 +84,8 @@ function decide(st, items, inboxItems, o = {}) {
       const props = proposalsOf(s.reviewId, inboxItems);
       if (props.length) return { action: 'reviewed', proposals: props, state: { ...s, status: 'reviewed', since: doneAt, idleAt: null, doneAt, at: now } };
       if (busyOf(folder, items, inboxItems, { skip })) return { action: 'reviewed', proposals: [], state: { ...s, status: 'reviewed', since: doneAt, idleAt: null, doneAt, at: now } }; // other work came meanwhile
+      // PMO1 C: PROGRESS.md 保留 rows left -> not 「すべて完了」 (they wait for an answer nobody is asked for otherwise)
+      if (o.held > 0) return { action: 'held', held: o.held, state: { ...s, status: 'reviewed', since: doneAt, idleAt: null, doneAt, at: now } };
       return { action: 'all-done', state: { ...s, status: 'allDone', round: 0, since: doneAt, idleAt: null, doneAt, at: now } };
     }
     // failed, dropped or gone: not retried; the next finished work starts a new chain
@@ -99,7 +102,10 @@ function decide(st, items, inboxItems, o = {}) {
     // the ルーター dropped every proposal of the last review: nothing more to do after all
     if (s.status === 'reviewed' && s.reviewId) {
       const props = proposalsOf(s.reviewId, inboxItems);
-      if (props.length && props.every((p) => p.status === 'dropped')) return { action: 'all-done', state: { ...s, status: 'allDone', round: 0, idleAt: null, at: now } };
+      if (props.length && props.every((p) => p.status === 'dropped')) {
+        if (o.held > 0) return s.heldTold === o.held ? { action: 'none', state: s } : { action: 'held', held: o.held, state: { ...s, heldTold: o.held, at: now } }; // PMO1 C
+        return { action: 'all-done', state: { ...s, status: 'allDone', round: 0, idleAt: null, at: now } };
+      }
     }
     return { action: 'none', state: s };
   }
@@ -197,6 +203,7 @@ function sanitizeState(o) {
     reviewInboxIds: Array.isArray(o.reviewInboxIds) ? o.reviewInboxIds.filter(id).slice(-IDS_KEEP) : [],
     at: num(o.at) ?? 0,
     ...(num(o.doneAt) !== null ? { doneAt: o.doneAt } : {}),
+    ...(num(o.heldTold) !== null ? { heldTold: o.heldTold } : {}), // PMO1 C: the 保留 count last told
   };
 }
 
@@ -272,6 +279,7 @@ async function tick(folders, ctx) {
       idleMs: ctx.idleMs,
       graceMs: ctx.graceMs,
       maxRounds: ctx.maxRounds,
+      held: ctx.heldOf ? Number(ctx.heldOf(folder)) || 0 : 0, // PMO1 C: PROGRESS.md 保留 rows
       outboxBusy: ctx.outboxBusy ? ctx.outboxBusy(folder) : outboxBusy(folder),
     });
     let state = d.state;
@@ -294,7 +302,7 @@ async function tick(folders, ctx) {
     if (JSON.stringify(state) !== JSON.stringify(st)) ctx.store.set(folder, state);
     if (d.action !== 'none' && ctx.onAction) {
       try {
-        ctx.onAction(d.action, { folder, round: d.round ?? state.round, state, queued, proposals: d.proposals, item: d.item });
+        ctx.onAction(d.action, { folder, round: d.round ?? state.round, state, queued, proposals: d.proposals, item: d.item, held: d.held });
       } catch (err) {
         console.warn('[review] onAction failed', err && err.message);
       }

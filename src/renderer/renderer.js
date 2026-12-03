@@ -65,6 +65,17 @@ function normPath(p) {
   return String(p || '').replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
 }
 
+// PMO1 B: the folder a handoff's new session starts in. The ルーター: the manager folder; a worktree tab: its worktree; else
+// the folder the tab started in (never the folder its claude cd'ed to)
+function handoffCwdOf(t) {
+  if (info.role === 'manager') return info.workDir;
+  return (t && t.worktree && worktreeRoot(t.cwd)) || (t && t.baseCwd) || info.workDir;
+}
+// PMO1 B: <repo>/.claude/worktrees/<name> of a cwd inside it (its sub-folders too), else null
+function worktreeRoot(cwd) {
+  const m = /^(.*[\\/]\.claude[\\/]worktrees[\\/][^\\/]+)/.exec(cwd || '');
+  return m ? m[1] : null;
+}
 function worktreeFromCwd(cwd) {
   const m = /[\\/]\.claude[\\/]worktrees[\\/]([^\\/]+)/.exec(cwd || '');
   return m ? m[1] : null;
@@ -638,6 +649,10 @@ function renderPmoHead() {
   if (st.textContent !== text) st.textContent = text;
   const status = tab ? tab.status : 'starting';
   if (st.dataset.status !== status) st.dataset.status = status;
+  // PMO1 A: which session is the resident one (the same id as heartbeat.json residentTab)
+  const tip = tab ? `常駐のセッション: ${tab.id}` : '';
+  if (st.title !== tip) st.title = tip;
+  st.dataset.resident = tab ? tab.id : '';
   const dot = document.querySelector('#pmo-pill .dot');
   if (dot && dot.dataset.status !== status) dot.dataset.status = status;
 }
@@ -2320,6 +2335,9 @@ function createTab(opts = {}) {
     promptLabel: '',
     defaultLabel: `Claude ${++counter}`,
     cwd: opts.cwd || info.workDir,
+    // PMO1 B: the folder the tab started in. tab.cwd follows the transcript's cwd (a `cd outbox` of the ルーター, a sub-folder of
+    // a routed session) for the display and --resume; a new session of a handoff starts in baseCwd, never in a folder it cd'ed to
+    baseCwd: opts.baseCwd || opts.cwd || info.workDir,
     worktree: opts.worktree || worktreeFromCwd(opts.cwd) || null,
     team: !!opts.team, // Agent Teams enabled (in-process teammates)
     delegate: !!opts.delegate, // routed item: started with the delegation prompt (docs/prompts/routed-session.md)
@@ -2533,6 +2551,8 @@ function saveSessions() {
       label: t.label,
       manualLabel: !!t.manualLabel,
       cwd: t.cwd || info.workDir,
+      baseCwd: t.baseCwd || null, // PMO1 B
+      ...(info.role === 'manager' && t === residentTab() ? { resident: true } : {}), // PMO1 A: the one restored
       worktree: t.worktree || null,
       team: !!t.team,
       delegate: !!t.delegate,
@@ -4491,7 +4511,62 @@ function pmoTyping(tab, now = Date.now()) {
   return empty === false && now - lastIn < PMO_DRAFT_HOLD_MS;
 }
 // The manager window's resident session (the ルーター): the first one not ended and not handed off.
-const residentTab = () => [...tabs.values()].find((t) => !t.exited && !t.handedOff) || null;
+// PMO1 A: sticky: the one chosen stays resident while it lives (a second live session never takes over by its order in the
+// Map); when it is handed off or closed, the next live one (the handoff's new session) becomes resident.
+let residentId = null;
+const liveTab = (t) => !!t && !t.exited && !t.handedOff;
+function residentTab() {
+  const cur = residentId ? tabs.get(residentId) : null;
+  if (liveTab(cur)) return cur;
+  if (cur && !cur.handedOff && cur.exited && tabs.has(cur.id)) {
+    // the resident claude ended (a wake / restart brings it back): no other session takes its place meanwhile
+    const other = [...tabs.values()].find((t) => liveTab(t) && !(t.handoffFrom && t.handoffFrom === cur.id));
+    if (!other) return null;
+  }
+  const next = [...tabs.values()].find(liveTab) || null;
+  if (next) residentId = next.id;
+  return next;
+}
+// PMO1 A: the ルーター's window keeps ONE live session. Another one (restored by an older version, opened from the history,
+// a handoff that did not close its old session) gets the line 「このセッションには依頼が届きません」 and is closed once it is
+// quiet (not answering, no dialog, not typed in) for PMO_EXTRA_CLOSE_MS. Its conversation stays on disk (履歴 opens it).
+// A handoff in progress is not an extra: the new session (handoffFrom, not delivered yet) and the old one writing its memo.
+const PMO_EXTRA_CLOSE_MS = 30_000;
+const PMO_EXTRA_BAND = 'このセッションには依頼が届きません（ルーターの常駐セッションは 1 つだけです）。手が空いたら自動で閉じます。会話は履歴に残ります';
+function pmoSingleTick(now = Date.now()) {
+  if (info.role !== 'manager' || !restoreDone) return;
+  const resident = residentTab();
+  for (const t of [...tabs.values()]) {
+    const inHandoff = (t.handoffFrom && !t.handoffDelivered) || (t.handoff && t.handoff.phase && t.handoff.phase !== 'failed');
+    const extra = resident && t !== resident && liveTab(t) && !inHandoff;
+    if (!extra) {
+      if (t.pmoExtraSince) {
+        t.pmoExtraSince = 0;
+        safe(() => t.conv?.setBand?.(''));
+      }
+      continue;
+    }
+    if (!t.pmoExtraSince) {
+      t.pmoExtraSince = now;
+      safe(() => t.conv?.setBand?.(PMO_EXTRA_BAND));
+      console.log('[pmo] a second live session in the ルーター window', t.id, '(resident', resident.id + ')');
+    }
+    const busy = t.status === 'running' || t.titleBusy || t.choices || t.status === 'asking' || pmoTyping(t, now) || safe(() => restartBusy(t), []).length > 0;
+    if (busy) t.pmoQuietSince = 0;
+    else if (!t.pmoQuietSince) t.pmoQuietSince = now;
+    if (!busy && now - t.pmoQuietSince >= PMO_EXTRA_CLOSE_MS && now - t.pmoExtraSince >= PMO_EXTRA_CLOSE_MS) {
+      console.log('[pmo] closing the extra session', t.id);
+      safe(() => api.pmoExtraClosed?.({ tabId: t.id, resident: resident.id }));
+      closeTab(t.id);
+    }
+  }
+}
+// PMO1 A: in the ルーター's window a new session is not opened by hand while the resident one lives
+function pmoOneOnly() {
+  if (info.role !== 'manager' || !residentTab()) return false;
+  toast('ルーターの常駐セッションは 1 つだけです（相談は今のセッションへ。重くなったら「再起動」か自動の引き継ぎで新しくなります）');
+  return true;
+}
 function backlogAssignNew(now = Date.now()) {
   const B = window.Backlog;
   if (!B) return;
@@ -4731,6 +4806,7 @@ setInterval(() => {
   safe(() => notePause(Date.now()));
   updatePowerBusy();
   safe(() => window.Handoff?.tick?.(Date.now())); // context handoff: trigger check / memo delivery
+  safe(() => pmoSingleTick(Date.now())); // PMO1 A: one resident session in the ルーター's window
   if (!window.Backlog) return;
   if (appUpdate.state === 'restarting') return; // quitting for an update: nothing starts, ends or resumes in this process
   const now = Date.now();
@@ -4913,6 +4989,7 @@ function tabState(tab) {
   const s = P.summary(tab);
   return {
     id: tab.id,
+    ...(info.role === 'manager' && tab === residentTab() ? { resident: true } : {}), // PMO1 A (main: heartbeat.json residentTab)
     label: tab.label,
     status: tab.status,
     rest: tab.rest || null, // 'done' = 完了 (claude stopped after 作業完了, PROGRESS 35) | 'idle' = 休止中 (31)
@@ -5210,12 +5287,12 @@ function openMenu() {
 
   m.append(menuItem('新しいセッション', scKey('newTab'), () => {
     closeMenu(false);
-    createTab();
+    if (!pmoOneOnly()) createTab();
   }));
   // Agent Teams (experimental): in-process teammates, listed in the side panel / phone UI.
   m.append(menuItem('チームで新しいセッション（Agent Teams）', '実験的', () => {
     closeMenu(false);
-    createTab({ team: true });
+    if (!pmoOneOnly()) createTab({ team: true });
   }));
   // Temp session (roadmap 9): another window on an empty temp folder, deleted when it closes.
   m.append(menuItem('一時セッション（別ウィンドウ）', scKey('tempSession'), () => {
@@ -5241,7 +5318,7 @@ function openMenu() {
           return;
         }
         closeMenu(false);
-        createTab({ mode: 'new', worktree: name });
+        if (!pmoOneOnly()) createTab({ mode: 'new', worktree: name });
       };
       input.addEventListener('keydown', (e) => {
         e.stopPropagation();
@@ -5321,6 +5398,7 @@ function historyItem(it) {
       return;
     }
     if (it.open) return;
+    if (pmoOneOnly()) return; // PMO1 A: the ルーター's window opens no second session from the history
     // DESK2: the same session running in two places writes one record from both sides
     if (it.recent && !window.confirm('このセッションは 2 分以内に更新されています。Claude アプリやターミナルで開いたままなら、先にそちらを閉じてください。\n\nここで開きますか？')) return;
     closeMenu(false);
@@ -5629,7 +5707,7 @@ safe(() => window.Usage?.setView?.(() => {
 const PLACE = () => (info.role === 'manager' ? 'home' : 'work');
 const COMMAND_RUN = {
   palette: () => safe(() => window.Palette?.toggle?.()),
-  newTab: () => createTab(),
+  newTab: () => !pmoOneOnly() && createTab(), // PMO1 A
   closeTab: () => closeTab(activeId),
   cycleTab: (e) => cycleTab(e && e.shiftKey ? -1 : 1),
   layout: () => cycleLayout(),
@@ -6093,7 +6171,7 @@ tabsMoreBtn?.addEventListener('click', () => openTabsMore());
 document.getElementById('palette-btn')?.addEventListener('click', () => safe(() => window.Palette?.toggle?.()));
 window.AgentTopbar = { hiddenTabs: () => hiddenTabs().map((t) => t.id), moveTab, openPalette: () => window.Palette?.open?.(), openTabsMore }; // tests (tmp/sess-conv, tmp/palette)
 
-document.getElementById('newtab')?.addEventListener('click', () => createTab());
+document.getElementById('newtab')?.addEventListener('click', () => !pmoOneOnly() && createTab());
 document.getElementById('folder')?.addEventListener('click', () => api.openPicker());
 document.getElementById('toggle-panel')?.addEventListener('click', () => {
   setAssistShown(!assistShownNow());
@@ -6292,6 +6370,8 @@ async function init() {
     blocked: (t) => convSendBlocked(t),
     send: (t, text) => sendText(t, text, 'auto'),
     createTab: (o) => createTab(o),
+    resident: () => (info.role === 'manager' ? residentTab() : null), // PMO1 A
+    handoffCwd: (t) => handoffCwdOf(t), // PMO1 B
     closeTab: (id) => closeTab(id),
     activate: (id) => tabs.has(id) && activate(id),
     activeId: () => activeId,
@@ -6399,7 +6479,14 @@ async function init() {
   }).catch(() => {});
   safe(() => window.RemoteUI?.init?.());
 
-  const saved = await savedP;
+  let saved = await savedP;
+  // PMO1 A: the ルーター's window restores ONE session: the resident one saved last (else the last saved). Two series of the
+  // ルーター once ran side by side and the one not resident never got a request (2026-12-03)
+  if (info.role === 'manager' && saved.length > 1) {
+    const keep = saved.find((x) => x && x.resident) || saved[saved.length - 1];
+    console.log('[pmo] restoring the resident session only', keep && keep.id, `(${saved.length - 1} left out)`);
+    saved = [keep];
+  }
   if (saved.length) {
     // the backlog decides which routed tabs come back 完了 (below); its load is one IPC (bounded, the tabs come anyway)
     if (saved.some((s) => (s.forBacklog && !s.rest) || s.quietAt)) await Promise.race([Promise.resolve(backlogLoaded).catch(() => {}), new Promise((r) => setTimeout(r, 5000))]);
@@ -6434,7 +6521,7 @@ async function init() {
         safe(() => rememberViewMode(s.id, null, false));
         continue;
       }
-      createTab({ id: s.id, mode: 'resume', cwd: s.cwd, worktree: s.worktree || null, team: !!s.team, delegate: !!s.delegate, model: s.model || null, effort: s.effort || null, kind: s.kind || null, forBacklog: !!s.forBacklog, label: s.label, manualLabel: !!s.manualLabel, rest, usedAt: s.usedAt || 0, quietAt: s.quietAt || 0, asking: !!s.asking });
+      createTab({ id: s.id, mode: 'resume', cwd: s.cwd, baseCwd: s.baseCwd || null, worktree: s.worktree || null, team: !!s.team, delegate: !!s.delegate, model: s.model || null, effort: s.effort || null, kind: s.kind || null, forBacklog: !!s.forBacklog, label: s.label, manualLabel: !!s.manualLabel, rest, usedAt: s.usedAt || 0, quietAt: s.quietAt || 0, asking: !!s.asking });
     }
     activate((saved.find((s) => tabs.has(s.id)) || saved[0]).id);
   } else if (info.role === 'manager' || info.temp) {

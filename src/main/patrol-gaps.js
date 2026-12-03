@@ -12,6 +12,8 @@
 //   (6) no-target   (used by main's 印なし line) the last reply says it waits for a reply, but waits has nothing to wait on
 //   (7) dirty       N or more uncommitted changes in a folder where nothing runs, for N hours
 //   (8) deadline    a proposal notice past its 期限 with no answer
+//   (9) no-entry    PMO1 C: PROGRESS.md rows 保留 in a folder with no way for the user to answer in the dashboard (no open
+//                   QA, no open request of the folder): the answer they wait for is only in a file of the folder (qa.md …)
 //
 // Each finding = { key, kind, folder, name, text }. decide() reports a key once (like pmo.patrolDecision): the ルーター is woken
 // only when a key is new; keys that went away are forgotten (a recurrence is new again).
@@ -282,6 +284,31 @@ function findNotStarting(backlogs, seen = {}, { now = Date.now(), blocked = () =
   return { findings: out, seen: next };
 }
 
+// ---- (9) 保留 rows with no way in (PMO1 C) ------------------------------------------------------------------------
+// folders = [{ folder, held: [{ n, item, next, updated }] (progress.progressSummary held), heldCount }], entry(folder) ->
+// true when the user has a door in the dashboard for that folder (an open QA, an open request / proposal of the folder).
+// A folder whose 保留 rows have no door: nobody is asked, so nothing moves (seen 2026-12-03: 8 rows waiting 5 days).
+function findHeldNoEntry(folders, entry = () => false) {
+  const out = [];
+  for (const f of folders || []) {
+    if (!f || !f.folder || !(num(f.heldCount) > 0)) continue;
+    let has = false;
+    try {
+      has = !!entry(f.folder);
+    } catch {}
+    if (has) continue;
+    const rows = (f.held || []).slice(0, 3).map((r) => `${r.n ? `${oneLine(r.n, 12)} ` : ''}「${oneLine(r.item, 40)}」${r.updated ? `（${r.updated}〜）` : ''}`);
+    out.push({
+      key: `no-entry:${norm(f.folder)}|${num(f.heldCount)}`,
+      kind: 'no-entry',
+      folder: f.folder,
+      name: folderName(f.folder),
+      text: `PROGRESS.md の保留 ${num(f.heldCount)} 行に、ダッシュボードで答える入口（未回答の QA・依頼）が無い: ${rows.join('、')}${num(f.heldCount) > rows.length ? ' ほか' : ''}`,
+    });
+  }
+  return out;
+}
+
 // ---- (5) failed: the resume after a restart could not be sent ----------------------------------------------------
 const RESUME_FAILED_RE = /^再起動の後に\s*(?:続きを送れ|claude が終了)/;
 // backlogs as above; counts = { [norm folder]: number | null } (uncommitted changes, main's git status). Only items that
@@ -339,6 +366,7 @@ const KIND_WORD = {
   resume: '続きを送れなかった作業',
   dirty: '未コミットのたまり',
   deadline: '期限切れの提案',
+  'no-entry': '判断の入口なし',
 };
 const KIND_ORDER = Object.keys(KIND_WORD);
 
@@ -369,6 +397,7 @@ module.exports = {
   findDeadlines,
   findNotStarting,
   findResumeFailed,
+  findHeldNoEntry,
   noTarget,
   decide,
   format,

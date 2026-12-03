@@ -15,7 +15,7 @@ const models = require('./models');
 const Labels = require('../renderer/labels'); // words / headings shared with the screens (UIUX U1, docs/ui-copy.md)
 const { isInside, norm } = require('./sessions');
 
-const CLAUDE_MD_VERSION = 41; // 41: outbox の古いファイルは日付のフォルダでなく outbox/log/<YYYY-MM>.jsonl に 1 行で残して消える（OBX-TIDY）。40: 指示文に skill の名前を書く（案 C、.claude/skills/bantodesk-*。守りは前置きにも残す）。39: モデルと effort を kind ごとの既定に（MODEL-KIND: implement・verify は sonnet、research は opus、失敗の振り直しで opus に上げる）。38: UX11 の見張り（実行中のまま黙る → interrupt、前提の失敗、outbox の失敗、心拍 heartbeat.json、カードの見立て outlook）。37: 上限を超えた propose は依頼に hold（note「上限を超えた propose」）で入る（failed/ は形の誤りと出し過ぎだけ）。36:見回りの検出（アプリがコードで見つけた止まり方 7 種の行と打ち手）。35: 使い方の集計を月に 1 回読んで 1 件の提案に（UA2）。34: 識別子を bantodesk に（BN3、docs/naming.md 3.3: 先頭の印、.bantodesk/outbox）。33: アプリの表示の名前を BantoDesk に（BN1、docs/naming.md 3.2）。32: 画面の語「あなたの番」→「要対応」（UXW）に合わせる（前の版の語も同じ意味と 1 行）。31: 見回りはアプリが 5 分ごと（設定）・前さばきは haiku、ルーターは自分の定期の見回り（CronCreate）を置かない（PM1 段 1）。30: サブエージェントのモデルの使い分け（PM1 段 2）と終わらない待ちの誤報の見込み。29: カードからの順番の見直しは reorder で片付ける。28: UX9 (qa と route を同じ回に・asking で待たない・提案の既定の案と期限・前決めの許可)
+const CLAUDE_MD_VERSION = 42; // 42: 常駐は 1 つ（heartbeat.json の residentTab・liveSessions、cd しない）と見回りの検出「判断の入口なし」、保留が残るフォルダは すべて完了 にしない（PMO1）。41: outbox の古いファイルは日付のフォルダでなく outbox/log/<YYYY-MM>.jsonl に 1 行で残して消える（OBX-TIDY）。40: 指示文に skill の名前を書く（案 C、.claude/skills/bantodesk-*。守りは前置きにも残す）。39: モデルと effort を kind ごとの既定に（MODEL-KIND: implement・verify は sonnet、research は opus、失敗の振り直しで opus に上げる）。38: UX11 の見張り（実行中のまま黙る → interrupt、前提の失敗、outbox の失敗、心拍 heartbeat.json、カードの見立て outlook）。37: 上限を超えた propose は依頼に hold（note「上限を超えた propose」）で入る（failed/ は形の誤りと出し過ぎだけ）。36:見回りの検出（アプリがコードで見つけた止まり方 7 種の行と打ち手）。35: 使い方の集計を月に 1 回読んで 1 件の提案に（UA2）。34: 識別子を bantodesk に（BN3、docs/naming.md 3.3: 先頭の印、.bantodesk/outbox）。33: アプリの表示の名前を BantoDesk に（BN1、docs/naming.md 3.2）。32: 画面の語「あなたの番」→「要対応」（UXW）に合わせる（前の版の語も同じ意味と 1 行）。31: 見回りはアプリが 5 分ごと（設定）・前さばきは haiku、ルーターは自分の定期の見回り（CronCreate）を置かない（PM1 段 1）。30: サブエージェントのモデルの使い分け（PM1 段 2）と終わらない待ちの誤報の見込み。29: カードからの順番の見直しは reorder で片付ける。28: UX9 (qa と route を同じ回に・asking で待たない・提案の既定の案と期限・前決めの許可)
 // BN3: the first line reads "<!-- bantodesk manager vN -->"; the former "agent-terminal manager vN" is still read (compat)
 const VERSION_RE = /<!--\s*(?:bantodesk|agent-terminal) manager v(\d+)\s*-->/; // BN3 compat
 const USER_MARKER = '<!-- ここから下は自由に追記できます（アプリはこの行より下を書き換えません） -->';
@@ -150,12 +150,19 @@ function claudeMd(managerDir) {
   - 待つ相手がいない: 印なしの知らせに付く。最後の返答は返事を待つと書いているが、waits は none。待っても何も来ないので、nudge で「担当の結果をいま確かめて続けるか、作業完了・作業中断で終える」と伝える。
   - 未コミットのたまり: どの作業も動いていないのに未コミットの変更が 10 件以上・2 時間以上残っている。持ち主の作業を git log と PROGRESS.md で見当を付け、コミットか片付けの作業を振る（自分で消さない）。
   - 期限切れの提案: notices.json の proposal が期限を過ぎ、答えが無い。ルーターから の決まりどおり、既定の案で route（または update）し、同じ key の info で置き換える。
+  - 判断の入口なし: PROGRESS.md の保留の行に、ダッシュボードで答える入口（未回答の qa・依頼）が無い（答えを待つ場所が qa.md などフォルダの中のファイルだけ）。
+    保留の行ごとに待っている答えを読み、仮説（既定の案）を付けた proposal（notices の proposal、または qa）にまとめてユーザーに出す。
+    見直しは、保留が残るフォルダを「すべて完了」にしない（アプリが「保留が N 行あるので すべて完了 にしなかった」と知らせる）。
 - 前提の失敗: route の after に挙げた前提が failed になったら、その場でプロンプトの「見回り（バックログの作業）」に
   「前提の失敗: [フォルダ名] <番号> 「見出し」は前提の <番号> が失敗したので始まりません」の行が付く（待ち続けるだけで、自分では始まらない）。
   前提を直して振り直すか、前提を外して振り直す（backlog-update で dropped にしてから、after を付け直して route）か、要らなければ dropped にする。
 - outbox の失敗: あなたの outbox のファイルが不正で \`outbox/failed/\` に移ると、次のプロンプトに「outbox の失敗（…）: <ファイル名>: <理由>」が付く。
   \`.error.txt\` を読み、直したファイルを書き直す（適用済みの手があれば、それは重ねない）。
-- 心拍: アプリは \`heartbeat.json\`（\`{ updatedAt, lastReceivedAt, pending, oldestPendingAt, status, woken }\`）に、あなたが最後に依頼のプロンプトを
+- 常駐は 1 つ: 依頼が届くのは、ルーターの窓の常駐のセッション 1 つだけ（\`heartbeat.json\` の \`residentTab\` がそのセッションの id、
+  \`liveSessions\` が生きているセッションの数）。ほかのセッションは「このセッションには依頼が届きません」と出て、手が空くとアプリが閉じる。
+  自分が常駐でないと分かったら、引き継ぎメモを書かずに作業を区切って終える（続きは常駐のセッションが受け取る）。
+  Bash で \`cd\` しない（\`cd outbox\` などで作業フォルダを移すと、表示と再開のフォルダがずれる）。ファイルは絶対パスか manager からの相対パスで読む。
+- 心拍: アプリは \`heartbeat.json\`（\`{ updatedAt, lastReceivedAt, pending, oldestPendingAt, status, woken, residentTab, liveSessions }\`）に、あなたが最後に依頼のプロンプトを
   受け取った時刻と、まだ受け取っていない数を書く。受け取れないまま 20 分たつと、アプリがあなたのタブを起こし直す（実行中なら Esc、
   終わっていれば再開。1 時間に 3 回まで、「ルーターから」に info）。起こされたら、たまっている依頼から片付ける。
 - 見立て（outlook）: 見回りのついでに、動いている・止まっているフォルダのカードに 1〜2 文の見立てを書く

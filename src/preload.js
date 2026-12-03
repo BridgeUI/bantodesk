@@ -64,6 +64,7 @@ contextBridge.exposeInMainWorld('api', {
   ptyRestart: (o) => ipcRenderer.send('pty:restart', o), // { id, cols, rows, cwd?, team?, delegate?, model?, effort? }: kill, then claude --resume <id>
   ptyMem: () => ipcRenderer.invoke('pty:mem'), // -> { [tabId]: { mb, procs } } (private memory of the session's process tree)
   onPtyData: on('pty:data'),
+  pmoExtraClosed: (o) => ipcRenderer.send('pmo:extraClosed', o), // PMO1 A: { tabId, resident }
   // RUNCMD: a command the user was asked to run, in a small terminal (src/main/usercmd.js)
   userCmdStart: (o) => ipcRenderer.invoke('usercmd:start', o), // { cmd, cwd?, cols, rows } -> { id } | { error }
   userCmdInput: (o) => ipcRenderer.send('usercmd:input', o),

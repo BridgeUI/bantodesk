@@ -27,6 +27,7 @@
 //   attachBar(tab)       – core calls after Conversation.create: the confirm bar in the composer dock
 // hooks: { tabs(), summary(tab), ready(tab, now), blocked(tab), send(tab, text), createTab(opts),
 //          closeTab(id), activate(id), activeId(), raise(tab, kind, text), render(tab), ptyClose(id),
+//          resident() -> the ルーター's resident tab (PMO1), handoffCwd(tab) -> the folder a handoff's new session starts in,
 //          markExited(tab, note), isManager, mem(tab) -> MB | null, typing(tab) -> bool, notice({ kind, title, text, key }),
 //          carryDraft(old, next) }
 (() => {
@@ -230,7 +231,10 @@
     const label = continuedLabel(tab.label);
     // the ルーター keeps a name the user gave it (otherwise core shows 「ルーター」 for every resident session)
     const manual = hooks.isManager && tab.manualLabel && tab.manualText ? tab.manualText : '';
-    const next = hooks.createTab?.({ cwd: tab.cwd, team: !!tab.team, delegate: !!tab.delegate, forBacklog: !!tab.forBacklog, model: tab.model || null, effort: tab.effort || null, kind: tab.kind || null, label: manual || label, manualLabel: !!manual, background: !wasActive && !hooks.isManager });
+    // PMO1 B: the new session starts in the folder the old one started in (the ルーター: the manager folder; a routed session:
+    // its folder, or its worktree), not in the folder its claude cd'ed to (tab.cwd follows the transcript)
+    const cwd = (hooks.handoffCwd && hooks.handoffCwd(tab)) || tab.baseCwd || tab.cwd;
+    const next = hooks.createTab?.({ cwd, baseCwd: cwd, team: !!tab.team, delegate: !!tab.delegate, forBacklog: !!tab.forBacklog, model: tab.model || null, effort: tab.effort || null, kind: tab.kind || null, label: manual || label, manualLabel: !!manual, background: !wasActive && !hooks.isManager });
     if (!next) return fail(tab, '新しいセッションを開けませんでした');
     if (!manual) next.promptLabel = label; // keep the label: the first prompt is the long handoff text
     next.handoffFrom = tab.id;
@@ -345,6 +349,9 @@
       deliver(next, tab, now);
       return;
     }
+    // PMO1 A: in the ルーター's window only the resident session is handed off. Another live session gets no handoff (no
+    // new session is made for it): the window closes it once it is quiet (renderer.js pmoSingleTick)
+    if (hooks.isManager && hooks.resident && hooks.resident() !== tab) return;
     // the ルーター's own automatic handoff (manager window): before the generic offer / notice
     if (hooks.isManager && s.pmoAuto && pmoTick(tab, now, s)) return;
     // trigger check
