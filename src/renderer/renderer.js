@@ -3279,6 +3279,116 @@ function sendText(tab, text, origin = 'user') {
   return true;
 }
 
+// RUNCMD (src/main/usercmd.js, conversation.js makeRunButtons): ▶ 実行 on a command Claude asked the user to run.
+//   slash: Claude Code's own command (/login …) typed into this tab's claude, its terminal shown for the interaction
+//   bash:  a small terminal of the app runs it without a shell (it can ask for input); when it ends, 「Claude に伝える」
+//          sends the command and its exit code (not its output: a login prints codes and tokens)
+// -> '' | the reason it did not run
+function runUserCommand(tab, o) {
+  const cmd = String((o && o.cmd) || '').trim();
+  if (!tab || !cmd) return 'コマンドがありません';
+  if (o.kind === 'slash') {
+    if (tab.rest || tab.exited) return 'claude が動いていません。先に再開してください';
+    if (tab.status === 'running' || tab.titleBusy) return 'Claude が応答中です。終わってから押してください';
+    if (tab.choices || tab.status === 'asking') return '先に上の選択肢に答えてください';
+    if (!boxEmpty(inputBoxText(physicalScreen(tab)))) return 'ターミナルの入力欄に文字があります';
+    tab.pasteUntil = Date.now() + 1500; // our own keys are not "the user typed in the terminal"
+    api.ptyInput({ id: tab.id, data: cmd });
+    setTimeout(() => tabs.has(tab.id) && !tab.exited && api.ptyInput({ id: tab.id, data: '\r' }), 300);
+    if (tab.mode === 'rich') setPeek(tab, 'manual', { user: true }); // the command's own screen (a login's choices)
+    scheduleScan(tab);
+    return '';
+  }
+  return openUserCmd(tab, cmd);
+}
+const userCmdTerms = new Map(); // id -> { term, onExit }
+let userCmdHooked = false;
+function hookUserCmd() {
+  if (userCmdHooked) return;
+  userCmdHooked = true;
+  api.onUserCmdData?.(({ id, data }) => userCmdTerms.get(id)?.term.write(data));
+  api.onUserCmdExit?.(({ id, code, error }) => userCmdTerms.get(id)?.onExit(code, error));
+}
+async function openUserCmd(tab, cmd, confirmed = false) {
+  hookUserCmd();
+  if (document.querySelector('.ucmd-back')) return '別のコマンドが開いています';
+  const back = h('div', 'ucmd-back');
+  const box = h('div', 'ucmd');
+  const head = h('div', 'ucmd-head');
+  const title = h('span', 'ucmd-title', cmd);
+  const state = h('span', 'ucmd-state', '起動しています…');
+  const x = h('button', null, '閉じる');
+  x.type = 'button';
+  head.append(title, state, x);
+  const body = h('div', 'ucmd-body');
+  const foot = h('div', 'ucmd-foot');
+  foot.hidden = true;
+  const tell = h('button', null, 'Claude に伝える');
+  tell.type = 'button';
+  const close2 = h('button', null, '閉じる');
+  close2.type = 'button';
+  foot.append(tell, close2);
+  box.append(head, body, foot);
+  back.append(box);
+  document.body.append(back);
+  const term = new Terminal({ fontFamily: '"SF Mono", Menlo, "Cascadia Code", "Cascadia Mono", Consolas, monospace', fontSize: 13, cursorBlink: true, theme: THEME });
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.open(body);
+  safe(() => fit.fit());
+  let id = null;
+  let ended = null;
+  const close = () => {
+    if (id && ended === null) api.userCmdKill?.({ id });
+    if (id) userCmdTerms.delete(id);
+    safe(() => term.dispose());
+    back.remove();
+    if (tabs.has(tab.id)) safe(() => focusTab(tab));
+  };
+  x.addEventListener('click', close);
+  close2.addEventListener('click', close);
+  back.addEventListener('keydown', (e) => e.key === 'Escape' && ended !== null && close());
+  const r = await api.userCmdStart({ cmd, cwd: tab.cwd || info.workDir, cols: term.cols, rows: term.rows, confirmed });
+  if (r && r.needConfirm) {
+    back.remove();
+    safe(() => term.dispose());
+    if (!window.confirm(`このコマンドは取り消しにくい操作を含みます。実行しますか？\n\n${cmd}`)) return '取り消しました';
+    return openUserCmd(tab, cmd, true);
+  }
+  if (!r || r.error) {
+    close();
+    return (r && r.error) || '起動できませんでした';
+  }
+  id = r.id;
+  state.textContent = '実行中（このターミナルで入力できます）';
+  term.onData((data) => api.userCmdInput?.({ id, data }));
+  term.onResize(({ cols, rows }) => api.userCmdResize?.({ id, cols, rows }));
+  const ro = new ResizeObserver(() => safe(() => fit.fit()));
+  ro.observe(body);
+  userCmdTerms.set(id, {
+    term,
+    onExit: (code, error) => {
+      ended = code;
+      ro.disconnect();
+      state.textContent = code === 0 ? '終わりました' : `終わりました（終了コード ${code}）`;
+      if (error) term.write(`\r\n\x1b[31m${String(error).slice(0, 200)}\x1b[0m\r\n`);
+      foot.hidden = false;
+      tell.focus();
+    },
+  });
+  tell.addEventListener('click', () => {
+    const why = convSend(tab, `ターミナルで \`${cmd}\` を実行しました（終了コード ${ended}）。続けてください。`);
+    if (why) {
+      state.textContent = why;
+      return;
+    }
+    close();
+  });
+  term.focus();
+  safe(() => window.Usage?.track?.('click', 'session.runcmd')); // UA1: only that it ran, never the command
+  return '';
+}
+
 // The conversation input must not answer a dialog by accident: the Enter after the paste would
 // confirm the selected option (usually "1. Yes"). Returns a reason string when sending is blocked.
 function convSendBlocked(tab) {
@@ -6231,6 +6341,7 @@ async function init() {
   window.addEventListener('beforeunload', () => safe(() => window.Backlog && window.Backlog.loaded?.() !== false && api.backlogSaveSync?.(window.Backlog.state())));
   safe(() => window.Conversation?.init?.({
     send: convSend, // -> '' when sent, else the reason it was not sent
+    runUser: (tab, o) => runUserCommand(tab, o), // RUNCMD: ▶ 実行 on a command Claude asked the user to run
     queue: (tab, text) => (safe(() => window.Backlog?.add?.(tab.id, text), null) ? '' : '待ちに追加できませんでした'), // Ctrl+Shift+Enter
     choose: (tab, n) => {
       if (tab.exited || !/^\d{1,2}$/.test(String(n))) return;

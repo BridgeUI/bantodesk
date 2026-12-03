@@ -281,3 +281,26 @@
 
 /* UA3: the entry the problem band points at (renderer.js openProblemBand -> Conversation.showProblem) */
 .cv-item.cv-problem { box-shadow: inset 3px 0 0 var(--you); background: color-mix(in srgb, var(--you) 6%, transparent); border-radius: var(--r1); scroll-margin-top: 48px; }
+
+/* RUNCMD: ▶ 実行 on a command Claude asks the user to run (inline after the code, or at the bottom right of a block) */
+.cv-run-wrap { display: inline-flex; align-items: center; gap: var(--s1); margin-left: 6px; vertical-align: baseline; }
+.cv-md pre > .cv-run-wrap { position: absolute; bottom: 4px; right: 6px; margin: 0; }
+.cv-run {
+  font: inherit; font-size: var(--fs-xs); color: var(--accent, var(--text)); background: var(--hover); border: 1px solid var(--line);
+  border-radius: 999px; padding: 0 8px; line-height: 1.6; cursor: pointer;
+}
+.cv-run:hover { border-color: var(--strong); color: var(--text); }
+.cv-run-why { font-size: var(--fs-xs); color: var(--danger, #d9534f); }
+.cv-run-why:empty { display: none; }
+
+/* RUNCMD: the small terminal of a command run by ▶ 実行 (renderer.js openUserCmd) */
+.ucmd-back { position: fixed; inset: 0; z-index: 2500; background: color-mix(in srgb, var(--shade, #000) 30%, transparent); }
+.ucmd { position: absolute; left: 50%; top: 10vh; transform: translateX(-50%); width: min(860px, calc(100vw - 32px)); height: min(480px, 75vh);
+  display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--strong); border-radius: var(--r2, 10px); overflow: hidden; }
+.ucmd-head { display: flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s3); border-bottom: 1px solid var(--line); font-size: var(--fs-s); }
+.ucmd-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono, monospace); }
+.ucmd-state { color: var(--muted); font-size: var(--fs-xs); }
+.ucmd-body { flex: 1 1 auto; min-height: 0; padding: 4px 6px; background: var(--term-bg, #111); }
+.ucmd-foot { display: flex; gap: var(--s2); justify-content: flex-end; padding: var(--s2) var(--s3); border-top: 1px solid var(--line); }
+.ucmd-foot[hidden] { display: none; }
+.ucmd button { font: inherit; font-size: var(--fs-s); }

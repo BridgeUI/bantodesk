@@ -1119,6 +1119,45 @@ ipcMain.handle('desktop:handoff', async (e, o) => {
     deskBusy = false;
   }
 });
+// RUNCMD (src/main/usercmd.js): a command the user was asked to run (a login …) in a small terminal of the window, in a
+// pty of the pty host, without a shell. { cmd, cwd? } -> { id } | { error }; data / exit come back as usercmd:data /
+// usercmd:exit { id, data | code }. One at a time per window; ended with the window.
+const userCmds = new Map(); // id -> { t, wcId }
+let userCmdSeq = 0;
+ipcMain.handle('usercmd:start', (e, o) => {
+  const s = stateOf(e);
+  if (!s) return { error: 'not allowed' };
+  const uc = require('./main/usercmd');
+  const p = uc.parse(o && o.cmd);
+  if (p.error) return { error: p.error };
+  if (uc.dangerous(o.cmd) && !(o && o.confirmed)) return { needConfirm: true }; // rm -r, sudo, git push --force …: the window asks first
+  const r = uc.resolve(p.argv, { claudeCmd, isFile: (f) => { try { return fs.statSync(f).isFile(); } catch { return false; } } });
+  if (r.error) return { error: r.error };
+  for (const [id, x] of userCmds) if (x.wcId === e.sender.id) { try { x.t.kill(); } catch {} userCmds.delete(id); }
+  let cwd = s.workDir;
+  if (o && typeof o.cwd === 'string' && path.isAbsolute(o.cwd) && isDir(o.cwd) && sessions.isInside(o.cwd, s.workDir)) cwd = o.cwd;
+  const env = {};
+  for (const [k, v] of Object.entries(process.env)) if (typeof v === 'string' && !INHERITED_SESSION_ENV.includes(k)) env[k] = v;
+  const id = `uc${++userCmdSeq}`;
+  let t;
+  try {
+    t = ptyProxy.spawn(r.file, [...r.pre, ...p.argv.slice(1)], { name: 'xterm-256color', cols: clampSize(o && o.cols), rows: clampSize(o && o.rows), cwd, env, useConpty: true });
+  } catch (err) {
+    return { error: String((err && err.message) || err).slice(0, 200) };
+  }
+  const wc = e.sender;
+  userCmds.set(id, { t, wcId: wc.id });
+  t.onData((data) => !wc.isDestroyed() && wc.send('usercmd:data', { id, data }));
+  t.onExit(({ exitCode, error }) => {
+    userCmds.delete(id);
+    if (!wc.isDestroyed()) wc.send('usercmd:exit', { id, code: exitCode, error: error || undefined });
+  });
+  wc.once('destroyed', () => { const x = userCmds.get(id); if (x) { try { x.t.kill(); } catch {} userCmds.delete(id); } });
+  return { id, file: path.basename(r.file) };
+});
+ipcMain.on('usercmd:input', (e, o) => { const x = o && userCmds.get(o.id); if (x && x.wcId === e.sender.id && typeof o.data === 'string') x.t.write(o.data); });
+ipcMain.on('usercmd:resize', (e, o) => { const x = o && userCmds.get(o.id); if (x && x.wcId === e.sender.id) { try { x.t.resize(clampSize(o.cols), clampSize(o.rows)); } catch {} } });
+ipcMain.on('usercmd:kill', (e, o) => { const x = o && userCmds.get(o.id); if (x && x.wcId === e.sender.id) { try { x.t.kill(); } catch {} } });
 ipcMain.handle('sessions:history', (e) => {
   const s = stateOf(e);
   return s ? sessions.history(s.workDir, isOpenAnywhere) : [];

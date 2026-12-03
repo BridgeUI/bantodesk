@@ -110,6 +110,7 @@ const IDS = Object.freeze([
   'session.panel.restart',
   'session.panel.handoff',
   'session.send',
+  'session.runcmd', // RUNCMD: ▶ 実行 (only that it ran)
   'session.answer',
   // UA3: the problem band over the conversation (docs/usage-analytics.md §4・§5)
   'session.band.answer',

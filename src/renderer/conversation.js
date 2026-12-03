@@ -654,6 +654,48 @@
     });
   }
 
+  // RUNCMD: a command Claude asks the user to run (`! gh auth login`, `/login`, a one-line shell block) gets ▶ 実行.
+  //   `/command` (Claude Code's own) -> typed into this tab's claude and its terminal shown (renderer.js runUserCommand)
+  //   `! command` / a one-line ```bash block -> a small terminal of the app runs it without a shell (src/main/usercmd.js)
+  const RUN_LANGS = new Set(['', 'bash', 'sh', 'shell', 'zsh', 'console', 'powershell', 'ps1', 'pwsh', 'cmd', 'bat']);
+  const SLASH_RE = /^\/[a-z][a-z0-9:_-]{0,40}(?:\s[^\n]{0,80})?$/i;
+  const BANG_RE = /^!\s?\S[^\n]{0,400}$/;
+  function runButton(tab, conv, kind, cmd) {
+    const wrap = h('span', 'cv-run-wrap');
+    const b = h('button', 'cv-run', '▶ 実行');
+    b.type = 'button';
+    b.title = kind === 'slash' ? `Claude Code で ${cmd} を実行します（ターミナルが開きます）` : `実行: ${cmd}\n（アプリの中の小さなターミナルで動かします。シェルは使いません）`;
+    const why = h('span', 'cv-run-why');
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      why.textContent = '';
+      Promise.resolve(hk(conv).runUser ? hk(conv).runUser(tab, { kind, cmd }) : 'ここでは実行できません').then((r) => {
+        if (r) why.textContent = String(r);
+      }).catch(() => {});
+    });
+    wrap.append(b, why);
+    return wrap;
+  }
+  function makeRunButtons(root, tab, conv) {
+    for (const code of root.querySelectorAll('code')) {
+      if (code.closest('pre')) continue;
+      const t = code.textContent.trim();
+      if (BANG_RE.test(t)) code.after(runButton(tab, conv, 'bash', t.replace(/^!\s?/, '')));
+      else if (SLASH_RE.test(t) && !/^\/(?:Users|home|tmp|var|etc|usr|opt|mnt|private)\b/i.test(t)) code.after(runButton(tab, conv, 'slash', t));
+    }
+    for (const pre of root.querySelectorAll('pre')) {
+      const code = pre.querySelector('code');
+      const lang = String((code && /language-(\S+)/.exec(code.className || '')?.[1]) || pre.dataset.lang || '').toLowerCase();
+      if (!RUN_LANGS.has(lang)) continue;
+      const lines = (code ? code.textContent : pre.textContent).split('\n').map((l) => l.trim()).filter(Boolean);
+      if (lines.length !== 1) continue;
+      const cmd = lines[0].replace(/^\$\s+/, '').replace(/^!\s?/, '');
+      if (!cmd || cmd.startsWith('#')) continue;
+      pre.append(runButton(tab, conv, /^\//.test(cmd) && SLASH_RE.test(cmd) ? 'slash' : 'bash', cmd));
+    }
+  }
+
   // ---- attached images in prompts ------------------------------------------------
   // Absolute image paths (Windows C:\…, macOS /…), optionally quoted (paths with spaces are sent quoted). paths.js (UX2).
   const IMAGE_PATH_RE = window.AtPath.IMAGE_PATH_RE;
@@ -1353,6 +1395,7 @@
         const body = md(evt.text, conv.stick && conv.shown && !conv.staging);
         el.append(body);
         if (!conv.readOnly) makeQaTables(body, tab, conv);
+        if (!conv.readOnly) makeRunButtons(body, tab, conv); // RUNCMD
         push(conv, el, 'text');
         break;
       }
