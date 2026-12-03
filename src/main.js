@@ -4462,6 +4462,103 @@ function runRelease() {
   }).finally(() => (releasing = null));
   return releasing;
 }
+// GHUP (src/main/gh-update.js): updates from GitHub into this released copy. The clone is RELEASE.json's `from`; git runs
+// on the offthread worker (execFileOff), npm ci through npm's own node script (no cmd.exe), the question is a dialog.
+// AGENT_TERMINAL_GHUP_FIRST_MS: the first look (tests; 0 = never in an e2e run).
+let ghUpdate = null;
+function ghRepo() {
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(app.getAppPath(), 'RELEASE.json'), 'utf8'));
+    return j && typeof j.from === 'string' && path.isAbsolute(j.from) && isDir(j.from) ? j.from : null;
+  } catch {
+    return null;
+  }
+}
+function npmProgram() {
+  if (process.platform !== 'win32') {
+    const f = claudeCmd.findOnPosixPath('npm');
+    return f ? { file: f, pre: [] } : null;
+  }
+  const exe = claudeCmd.findOnPath('npm');
+  if (exe && /\.exe$/i.test(exe)) return { file: exe, pre: [] };
+  const t = exe && /\.(cmd|bat)$/i.test(exe) ? claudeCmd.shimTarget(exe) : null;
+  return t ? { file: t.file, pre: t.pre } : null;
+}
+const ghSkipFile = () => userFile('gh-update.json');
+function ghRecord(ev) {
+  try {
+    fs.mkdirSync(userFile('logs'), { recursive: true });
+    fs.appendFileSync(userFile(path.join('logs', 'update.jsonl')), JSON.stringify({ at: new Date().toISOString(), pid: process.pid, ...ev }) + '\n');
+  } catch {}
+}
+function ghNotify(text) {
+  try {
+    if (Notification.isSupported()) new Notification({ title: 'BantoDesk の更新', body: String(text).slice(0, 300) }).show();
+  } catch {}
+}
+async function ghAsk(c) {
+  const parent = BrowserWindow.getFocusedWindow() || undefined;
+  const list = (c.subjects || []).map((x) => `・${x}`).join('\n');
+  if (c.kind === 'info') {
+    const message = c.state === 'none' ? 'BantoDesk は最新です' : c.state === 'available' ? '新しい版があります' : '更新を確かめられませんでした';
+    await dialog.showMessageBox(parent, { type: c.state === 'error' ? 'warning' : 'info', title: 'BantoDesk の更新', message, detail: [c.reason || '', c.upstream ? `確かめた先: ${c.upstream}（${c.repo}）` : '', list].filter(Boolean).join('\n\n'), buttons: ['OK'] });
+    return 'later';
+  }
+  const r = await dialog.showMessageBox(parent, {
+    type: 'info',
+    title: 'BantoDesk の更新',
+    message: `GitHub に新しい版があります（${c.behind} 件）`,
+    detail: `${list}\n\n取り込んで release し、セッションが手すきになったら再起動します（テストは走らせません）。\n取り込む先: ${c.repo}`,
+    buttons: ['更新する', '後で', 'この版は飛ばす'],
+    defaultId: 0,
+    cancelId: 1,
+  });
+  return ['update', 'later', 'skip'][r.response] || 'later';
+}
+function startGhUpdate() {
+  const gh = require('./main/gh-update');
+  const { execFileOff } = require('./main/offthread');
+  ghUpdate = gh.create({
+    repo: ghRepo,
+    git: (args, { cwd, timeoutMs }) => execFileOff('git', args, { cwd, timeout: timeoutMs, windowsHide: true, maxBuffer: 8 * 1024 * 1024 }),
+    npmCi: async (cwd) => {
+      const p = npmProgram();
+      if (!p) return { ok: false, text: 'npm が見つかりません' };
+      const r = await execFileOff(p.file, [...p.pre, 'ci', '--no-audit', '--no-fund'], { cwd, timeout: 15 * 60_000, windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
+      return { ok: !r.err, text: String(r.stderr || r.stdout || (r.err && r.err.message) || '').trim().slice(-400) };
+    },
+    release: () => runRelease(),
+    mode: () => appSettings.read(app.getPath('userData')).ghUpdate,
+    ask: ghAsk,
+    skipped: () => {
+      try {
+        return JSON.parse(fs.readFileSync(ghSkipFile(), 'utf8')).skipped || null;
+      } catch {
+        return null;
+      }
+    },
+    setSkipped: (sha) => {
+      try {
+        fs.writeFileSync(ghSkipFile(), JSON.stringify({ skipped: sha, at: new Date().toISOString() }));
+      } catch {}
+    },
+    notify: ghNotify,
+    record: ghRecord,
+  });
+  const env = process.env.AGENT_TERMINAL_GHUP_FIRST_MS;
+  const first = env !== undefined ? Number(env) : require('./main/e2e').isE2E() ? 0 : gh.FIRST_MS;
+  if (!first) return;
+  const t1 = setTimeout(() => void ghUpdate.run().catch(() => {}), first);
+  const t2 = setInterval(() => void ghUpdate.run().catch(() => {}), gh.EVERY_MS);
+  t1.unref?.();
+  t2.unref?.();
+}
+// ⌘K 「GitHub の更新を確かめる」 -> the result is shown in a dialog
+ipcMain.handle('ghUpdate:check', async (e) => {
+  if (!stateOf(e) || !ghUpdate) return null;
+  const r = await ghUpdate.run({ manual: true });
+  return r ? { state: r.state, behind: r.behind || 0, updated: !!r.updated } : null;
+});
 // outbox { type: 'release' } -> { type, commit, skipped, uncommitted, text } | { error }
 async function releaseAction() {
   const r = await runRelease();
@@ -5062,6 +5159,7 @@ if (!app.requestSingleInstanceLock()) {
     teams.startWatcher(emit, { chokidar });
     startWaits();
     startSchedules(); // 予定の依頼
+    startGhUpdate(); // GHUP: updates from GitHub
     setTimeout(() => files.cleanupImages(), 5000); // pasted images older than 7 days (best effort, off the startup path)
     // Suspended children a killed previous run of this userData left behind (procmem's powershell.exe; src/main/orphans.js).
     // The PID is recorded now; the query runs on a worker a few seconds later, off the startup path.

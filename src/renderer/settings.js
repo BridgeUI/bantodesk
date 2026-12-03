@@ -523,6 +523,26 @@
         gpuRow.append(gpuNote);
         box.append(gpuRow);
         Promise.resolve(safe(() => window.api?.appSettings?.(), null)).then(show).catch(() => {});
+        // GHUP (src/main/gh-update.js): updates from GitHub into this released copy (app-settings.json ghUpdate)
+        const ghNote = note('nt-gh-note');
+        const ghSel = select('ghUpdate', 'ask', [
+          ['ask', '確認してから更新', 'GitHub に新しい版があれば、更新するかを聞きます'],
+          ['auto', '自動で更新', '聞かずに取り込んで release し、手すきになったら再起動します'],
+          ['off', '確かめない', '⌘K の「GitHub の更新を確かめる」のときだけ見ます'],
+        ], (v) => {
+          Promise.resolve(safe(() => window.api?.setAppSettings?.({ ghUpdate: v }), null)).then((st) => {
+            ghNote.textContent = st && st.error ? '保存できませんでした' : '';
+          }).catch(() => {});
+        });
+        ghSel.disabled = true;
+        const ghNow = button('今すぐ確かめる', () => safe(() => window.api?.ghUpdateCheck?.()), 'GitHub を見て、結果をダイアログで出します');
+        const ghRow = row('GitHub の更新', [ghSel, ghNow, ghNote], '元のフォルダ（release した元の clone）が GitHub より古いとき、取り込んで release し、セッションが手すきになったら再起動します。起動の 5 分後と 6 時間ごとに確かめます。元のフォルダに未コミットの変更や GitHub に無いコミットがあるときは取り込みません。テストは走らせません');
+        ghRow.dataset.role = 'gh-update';
+        box.append(ghRow);
+        Promise.resolve(safe(() => window.api?.appSettings?.(), null)).then((st) => {
+          if (st && st.ghUpdate) ghSel.value = st.ghUpdate;
+          ghSel.disabled = false;
+        }).catch(() => (ghSel.disabled = false));
       },
     },
     {

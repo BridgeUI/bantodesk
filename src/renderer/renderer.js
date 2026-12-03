@@ -5527,6 +5527,7 @@ const COMMAND_RUN = {
   backlog: () => showQueueAtHome(), // UX15: the home on this folder (was the バックログ panel)
   history: () => openMenu(),
   desktop: () => void desktopHandoff(), // DESK1
+  ghUpdate: () => safe(() => api.ghUpdateCheck?.()), // GHUP: the result comes as a dialog from main
   newSession: () => safe(() => window.Dashboard?.newSession?.()),
   tempSession: () => safe(() => api.tempOpen?.()), // new temporary-session window (roadmap 9)
   folder: () => api.openPicker(),

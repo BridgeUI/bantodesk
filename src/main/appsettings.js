@@ -6,6 +6,7 @@
 //   { disableGpu: false }   default: the GPU is used. true -> app.disableHardwareAcceleration() on the next start.
 //   { zoom: 1 }             UX18 (docs/ux-journey.md §5.7): the zoom factor of every window (one value for the whole app),
 //                           one of ZOOMS (0.8〜1.5). main applies it with webContents.setZoomFactor (src/main.js applyZoom).
+//   { ghUpdate: 'ask' }     GHUP: updates from GitHub: 'ask' (default) | 'auto' | 'off' (src/main/gh-update.js).
 //   { theme: 'os' }         UX18: a copy of the renderer's localStorage 'theme' (theme.js), so main can open a window with
 //                           the right first ground (BrowserWindow backgroundColor) before the page is drawn.
 //
@@ -18,7 +19,8 @@ const path = require('path');
 const FILE = 'app-settings.json';
 const ZOOMS = Object.freeze([0.8, 0.9, 1, 1.1, 1.25, 1.5]);
 const THEMES = Object.freeze(['os', 'dark', 'light']);
-const DEFAULTS = Object.freeze({ disableGpu: false, zoom: 1, theme: 'os' });
+const GH_UPDATES = Object.freeze(['ask', 'auto', 'off']); // GHUP (src/main/gh-update.js)
+const DEFAULTS = Object.freeze({ disableGpu: false, zoom: 1, theme: 'os', ghUpdate: 'ask' });
 // a number -> the nearest of ZOOMS (so 1.249 or a hand-edited 1.3 still lands on a step); not a number -> null
 function snapZoom(z) {
   const n = Number(z);
@@ -46,6 +48,7 @@ function read(dir) {
     if (typeof o.disableGpu === 'boolean') s.disableGpu = o.disableGpu;
     if (snapZoom(o.zoom) !== null) s.zoom = snapZoom(o.zoom);
     if (THEMES.includes(o.theme)) s.theme = o.theme;
+    if (GH_UPDATES.includes(o.ghUpdate)) s.ghUpdate = o.ghUpdate;
   }
   return s;
 }
@@ -61,6 +64,7 @@ function patch(dir, o) {
   if (o && typeof o === 'object' && typeof o.disableGpu === 'boolean') next.disableGpu = o.disableGpu;
   if (o && typeof o === 'object' && snapZoom(o.zoom) !== null) next.zoom = snapZoom(o.zoom);
   if (o && typeof o === 'object' && THEMES.includes(o.theme)) next.theme = o.theme;
+  if (o && typeof o === 'object' && GH_UPDATES.includes(o.ghUpdate)) next.ghUpdate = o.ghUpdate;
   fs.mkdirSync(dir, { recursive: true });
   const tmp = `${fileOf(dir)}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(next, null, 2));
@@ -74,4 +78,4 @@ function applyEarly(app, dir) {
   return { disableGpu: s.disableGpu };
 }
 
-module.exports = { FILE, DEFAULTS, ZOOMS, THEMES, snapZoom, stepZoom, read, patch, applyEarly };
+module.exports = { FILE, DEFAULTS, ZOOMS, THEMES, GH_UPDATES, snapZoom, stepZoom, read, patch, applyEarly };

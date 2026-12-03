@@ -280,6 +280,7 @@ contextBridge.exposeInMainWorld('api', {
     clear: () => ipcRenderer.invoke('usage:clear'), // -> { cleared, enabled } | { error }
   },
   appSettings: () => ipcRenderer.invoke('appSettings:get'), // PROGRESS 32: { disableGpu, atStart: { disableGpu }, gpu }
+  ghUpdateCheck: () => ipcRenderer.invoke('ghUpdate:check'), // GHUP: look at GitHub now (a dialog tells the result)
   setAppSettings: (o) => ipcRenderer.invoke('appSettings:set', o), // { disableGpu } -> the same view (next start); UX18 { zoom } / { theme } now
   zoomStep: (dir) => ipcRenderer.invoke('zoom:step', dir), // UX18: +1 / -1 / 0 (実際のサイズ) -> the zoom of every window
   onZoomChanged: on('zoom:changed'), // UX18: (zoom) after the menu, a key or the settings changed it
