@@ -3302,6 +3302,8 @@ function runUserCommand(tab, o) {
   return openUserCmd(tab, cmd);
 }
 const userCmdTerms = new Map(); // id -> { term, onExit }
+// the main window's session view (session-view.js) opens the same small terminal for the session it shows
+window.RunCmd = { open: (tab, cmd, o) => openUserCmd(tab, cmd, false, o || {}) };
 let userCmdHooked = false;
 function hookUserCmd() {
   if (userCmdHooked) return;
@@ -3309,7 +3311,8 @@ function hookUserCmd() {
   api.onUserCmdData?.(({ id, data }) => userCmdTerms.get(id)?.term.write(data));
   api.onUserCmdExit?.(({ id, code, error }) => userCmdTerms.get(id)?.onExit(code, error));
 }
-async function openUserCmd(tab, cmd, confirmed = false) {
+// o (the main window's session view, session-view.js): { cwd: the session's folder, send(text) -> Promise<''|reason> }
+async function openUserCmd(tab, cmd, confirmed = false, o = {}) {
   hookUserCmd();
   if (document.querySelector('.ucmd-back')) return '別のコマンドが開いています';
   const back = h('div', 'ucmd-back');
@@ -3348,12 +3351,12 @@ async function openUserCmd(tab, cmd, confirmed = false) {
   x.addEventListener('click', close);
   close2.addEventListener('click', close);
   back.addEventListener('keydown', (e) => e.key === 'Escape' && ended !== null && close());
-  const r = await api.userCmdStart({ cmd, cwd: tab.cwd || info.workDir, cols: term.cols, rows: term.rows, confirmed });
+  const r = await api.userCmdStart({ cmd, cwd: o.cwd || tab.cwd || info.workDir, cols: term.cols, rows: term.rows, confirmed });
   if (r && r.needConfirm) {
     back.remove();
     safe(() => term.dispose());
     if (!window.confirm(`このコマンドは取り消しにくい操作を含みます。実行しますか？\n\n${cmd}`)) return '取り消しました';
-    return openUserCmd(tab, cmd, true);
+    return openUserCmd(tab, cmd, true, o);
   }
   if (!r || r.error) {
     close();
@@ -3376,8 +3379,9 @@ async function openUserCmd(tab, cmd, confirmed = false) {
       tell.focus();
     },
   });
-  tell.addEventListener('click', () => {
-    const why = convSend(tab, `ターミナルで \`${cmd}\` を実行しました（終了コード ${ended}）。続けてください。`);
+  tell.addEventListener('click', async () => {
+    const msg = `ターミナルで \`${cmd}\` を実行しました（終了コード ${ended}）。続けてください。`;
+    const why = o.send ? await Promise.resolve(o.send(msg)).catch(() => '送れませんでした') : convSend(tab, msg);
     if (why) {
       state.textContent = why;
       return;
@@ -4986,6 +4990,8 @@ function viewInput(tab, a) {
       api.ptyInput({ id: tab.id, data: KEY_MAP[a.value] });
       scheduleScan(tab);
     }
+  } else if (a.kind === 'slash') {
+    why = runUserCommand(tab, { kind: 'slash', cmd: String(a.value || '') }) || ''; // RUNCMD from the main window
   } else if (a.kind === 'work') {
     // UX15: 「この作業」 in the main window. The user is not looking at this window: no dialog (refused while busy)
     if (a.value === 'restart') why = restartTab(tab, { noConfirm: true }) || '';

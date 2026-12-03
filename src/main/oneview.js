@@ -13,7 +13,7 @@
 // No new process, network or native call (EDR: unchanged).
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const INPUT_TYPES = new Set(['text', 'choice', 'key', 'work']);
+const INPUT_TYPES = new Set(['text', 'choice', 'key', 'work', 'slash']); // slash: RUNCMD, a Claude Code command typed into the session
 const KEYS = new Set(['esc', 'tab', 'enter', 'up', 'down', 'shift-tab']);
 // UX15: 「この作業」 in the main window's view (the owner does it: renderer.js viewInput kind 'work')
 const WORK_OPS = new Set(['restart', 'handoff', 'auto-on', 'auto-off']);
@@ -90,6 +90,9 @@ function create(o) {
     } else if (a.type === 'work') {
       value = String(value ?? '');
       if (!WORK_OPS.has(value)) return Promise.resolve('bad');
+    } else if (a.type === 'slash') {
+      value = String(value ?? '').trim();
+      if (!/^\/[a-z][a-z0-9:_-]{0,40}(?:\s[^\n]{0,80})?$/i.test(value)) return Promise.resolve('bad');
     } else if (!KEYS.has(String(value))) return Promise.resolve('bad');
     const owner = ownerOf(sessionId);
     if (!owner) return Promise.resolve('このセッションは閉じています（作業台で開くと送れます）');

@@ -90,6 +90,18 @@
         });
         return '';
       },
+      // RUNCMD: ▶ 実行. A Claude Code command goes to the owner (typed into its claude) and its terminal comes to the
+      // front (as the head's ターミナル); a shell command runs in the small terminal of this window, in the session's folder
+      runUser: (tab, o) => {
+        if (!state.owned) return `${W().sessionClosed || 'このセッションは閉じています'}（${W().openWorkbench || '作業台で開く'}と実行できます）`;
+        if (o && o.kind === 'slash') {
+          return put('slash', o.cmd).then((why) => {
+            if (!why && cur === state) openWorkbench('term');
+            return why;
+          });
+        }
+        return window.RunCmd ? window.RunCmd.open(tab, o.cmd, { cwd: state.folder, send: (text) => put('text', text) }) : 'ここでは実行できません';
+      },
       choose: (_tab, n) => put('choice', String(n)),
       key: (_tab, name) => put('key', name),
       queue: () => '待ちに入れるのは作業台の会話からです',

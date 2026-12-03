@@ -1135,7 +1135,9 @@ ipcMain.handle('usercmd:start', (e, o) => {
   if (r.error) return { error: r.error };
   for (const [id, x] of userCmds) if (x.wcId === e.sender.id) { try { x.t.kill(); } catch {} userCmds.delete(id); }
   let cwd = s.workDir;
-  if (o && typeof o.cwd === 'string' && path.isAbsolute(o.cwd) && isDir(o.cwd) && sessions.isInside(o.cwd, s.workDir)) cwd = o.cwd;
+  // the folder of the session: inside this window's folder, or (the main window's session view) inside an open folder window's
+  const allowed = [s.workDir, ...(s.role === 'manager' ? [...windows.values()].filter((w) => w.role !== 'manager').map((w) => w.workDir) : [])];
+  if (o && typeof o.cwd === 'string' && path.isAbsolute(o.cwd) && isDir(o.cwd) && allowed.some((d) => d && sessions.isInside(o.cwd, d))) cwd = o.cwd;
   const env = {};
   for (const [k, v] of Object.entries(process.env)) if (typeof v === 'string' && !INHERITED_SESSION_ENV.includes(k)) env[k] = v;
   const id = `uc${++userCmdSeq}`;
