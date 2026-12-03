@@ -35,9 +35,9 @@
   function foldSettings() {
     try {
       const v = JSON.parse(localStorage.getItem(FOLD_KEY) || '{}');
-      return { openDiffs: v?.openDiffs === true, openResults: v?.openResults === true };
+      return { openDiffs: v?.openDiffs === true, openResults: v?.openResults === true, showOps: v?.showOps === true };
     } catch {
-      return { openDiffs: false, openResults: false };
+      return { openDiffs: false, openResults: false, showOps: false };
     }
   }
   function setFoldSettings(patch) {
@@ -987,25 +987,71 @@
       return t && (t.result?.isError || t.name === 'AskUserQuestion');
     });
   }
-  function wrapOps(conv, run) {
+  // OPS-LIVE: the summary line of a "N 件の操作" fold, painted again when a tool joins it or a result comes
+  // (kinds, errors in red, the latest operation while the turn runs)
+  function paintOps(conv, wrap) {
     const names = [];
-    for (const it of run) for (const id of it.toolIds || []) names.push(conv.tools.get(id)?.name || '');
+    let errors = 0;
+    let last = null;
+    wrap.items = wrap.items.filter((it) => it.el.parentElement === wrap.body); // trimmed / moved rows leave the count
+    for (const it of wrap.items) {
+      for (const id of it.toolIds || []) {
+        const t = conv.tools.get(id);
+        names.push(t?.name || '');
+        if (t?.result?.isError) errors++;
+        if (t && !t.result) last = t; // the latest one still running
+      }
+    }
     const counts = new Map();
     for (const n of names) counts.set(OPS_KIND(n), (counts.get(OPS_KIND(n)) || 0) + 1);
+    const word = window.Labels?.WORDS?.ops || '件の操作';
+    wrap.sum.textContent = `${names.length} ${word}`;
+    wrap.kinds.textContent = `（${[...counts].map(([k, c]) => `${k} ${c}`).join('・')}）`;
+    wrap.err.textContent = errors ? `エラー ${errors}` : '';
+    wrap.now.textContent = wrap.live && last ? `${OPS_KIND(last.name)}中…` : '';
+  }
+  function makeOps(conv, firstEl) {
     const box = h('div', 'cv-item cv-ops');
     const d = h('details', 'cv-fold cv-ops-fold');
     const s = h('summary');
-    const word = window.Labels?.WORDS?.ops || '件の操作';
-    s.append(h('span', 'cv-icon', '≡'), h('span', 'cv-ops-sum', `${names.length} ${word}`), h('span', 'cv-muted', `（${[...counts].map(([k, c]) => `${k} ${c}`).join('・')}）`));
-    const body = h('div', 'cv-ops-body');
-    d.append(s, body);
+    const wrap = { el: box, details: d, items: [], sum: h('span', 'cv-ops-sum'), kinds: h('span', 'cv-muted'), err: h('span', 'cv-err-label'), now: h('span', 'cv-muted cv-ops-now') };
+    s.append(h('span', 'cv-icon', '≡'), wrap.sum, wrap.kinds, wrap.err, wrap.now);
+    wrap.body = h('div', 'cv-ops-body');
+    d.append(s, wrap.body);
     box.append(d);
-    run[0].el.before(box);
-    const wrap = { el: box, body };
+    firstEl.before(box);
+    return wrap;
+  }
+  function wrapOps(conv, run) {
+    const wrap = makeOps(conv, run[0].el);
     for (const it of run) {
-      body.append(it.el);
+      wrap.body.append(it.el);
+      wrap.items.push(it);
       it.wrap = wrap;
     }
+    paintOps(conv, wrap);
+  }
+  // OPS-LIVE: the tool rows of the running turn go into a folded "N 件の操作" line as they come (one line per run of
+  // operations between Claude's texts), so the commands and their output are seen only when opened. A question
+  // (AskUserQuestion) stays outside. ⚙ 設定 「操作を 1 件ずつ表示」 (showOps) turns it off.
+  function liveFold(conv, it) {
+    if (!it || it.wrap || foldSettings().showOps) return;
+    if ((it.toolIds || []).some((id) => conv.tools.get(id)?.name === 'AskUserQuestion')) return;
+    const prev = conv.items[conv.items.length - 2];
+    let wrap = prev && prev.wrap && prev.wrap.live && prev.el.parentElement === prev.wrap.body ? prev.wrap : null;
+    if (!wrap) {
+      wrap = makeOps(conv, it.el);
+      wrap.live = true;
+    }
+    wrap.body.append(it.el);
+    wrap.items.push(it);
+    it.wrap = wrap;
+    paintOps(conv, wrap);
+  }
+  // a tool's result came: the summary of its fold (count of errors, 〜中…)
+  function repaintOpsOf(conv, toolId) {
+    const it = conv.items.find((x) => (x.toolIds || []).includes(toolId));
+    if (it && it.wrap && it.wrap.items) paintOps(conv, it.wrap);
   }
   function collapseTurn(conv) {
     const items = conv.items;
@@ -1020,6 +1066,13 @@
       else flush();
     }
     flush();
+    for (let i = Math.max(0, conv.turnStart || 0); i < items.length; i++) {
+      const w = items[i].wrap;
+      if (w && w.live) {
+        w.live = false;
+        paintOps(conv, w);
+      }
+    }
     conv.turnStart = items.length; // the new turn starts with the prompt pushed next
   }
 
@@ -1087,17 +1140,23 @@
         g.item = conv.items[conv.items.length - 1];
         g.item.toolIds = [];
         conv.lastGroup = g;
+        g.fresh = true;
       }
       tool.group = g;
       g.tools.push(tool);
       g.item.toolIds.push(tool.id);
       drawGroup(g);
+      if (g.fresh) {
+        g.fresh = false;
+        liveFold(conv, g.item); // OPS-LIVE
+      } else if (g.item.wrap && g.item.wrap.items) paintOps(conv, g.item.wrap);
       return;
     }
     tool.el = h('div', `cv-item cv-tool t-${String(tool.name).replace(/[^A-Za-z0-9_-]/g, '')}`);
     drawTool(tool);
     push(conv, tool.el, 'tool');
     conv.items[conv.items.length - 1].toolIds = [tool.id];
+    liveFold(conv, conv.items[conv.items.length - 1]); // OPS-LIVE
   }
 
   // History replay: collect, then render only the tail that fits in MAX_ITEMS (markdown parsing of
@@ -1311,6 +1370,7 @@
         tool.result = { isError: !!evt.isError, text: evt.text, output: evt.output, outputLen: evt.outputLen, patch: evt.patch, taskId: evt.taskId };
         if (tool.group) drawGroup(tool.group);
         else drawTool(tool);
+        repaintOpsOf(conv, tool.id); // OPS-LIVE: errors / 〜中… on the folded line
         if (conv.stick) scrollEnd(conv);
         break;
       }

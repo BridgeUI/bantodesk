@@ -149,6 +149,7 @@
         box.append(
           checkRow('openDiffs', s.openDiffs === true, W.openDiffs || '差分を開いて表示', '編集・書き込みの差分を、最初から開いて出します。オフなら「ファイル名 +12 −3」の 1 行で、押すと開きます。新しく出る差分から効きます', (v) => C?.setFoldSettings?.({ openDiffs: v })),
           checkRow('openResults', s.openResults === true, W.openResults || '結果を開いて表示', 'コマンドの出力・サブエージェントの指示と結果を、最初から開いて出します。オフなら「出力 N 行」の 1 行で、押すと開きます。エラーはいつも開いて出します', (v) => C?.setFoldSettings?.({ openResults: v })),
+          checkRow('showOps', s.showOps === true, W.showOps || '操作を 1 件ずつ表示', 'コマンド・読み取り・編集などの操作を、1 件ずつ会話に並べます。オフ（既定）なら、Claude の文と文の間の操作は「N 件の操作」の 1 行に畳まれ、押すと開きます。エラーは数が赤で出ます', (v) => C?.setFoldSettings?.({ showOps: v })),
         );
         // UA3 (docs/usage-analytics.md §5): the session window without the everyday parts (renderer.js SessionSlim)
         const S = window.SessionSlim;

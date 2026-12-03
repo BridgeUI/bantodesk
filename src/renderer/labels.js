@@ -85,6 +85,7 @@
     // U6: 会話ビュー（依頼-42）
     ops: '件の操作', // 古いターンのツールの行をまとめた 1 行「12 件の操作」
     openDiffs: '差分を開いて表示', // 設定。既定はオフ（差分は 1 行の要約で閉じる）
+    showOps: '操作を 1 件ずつ表示', // 設定（OPS-LIVE）。既定はオフ（Claude の文の間の操作は「N 件の操作」の 1 行に畳む）
     openResults: '結果を開いて表示', // 設定。既定はオフ（Bash などの出力は 1 行の要約で閉じる）
     leanPreamble: '前置きを削る', // TK3。⚙ 設定のスイッチ（アプリ全体、manager-settings.json leanPreamble）
     leanPreambleTip: '切ると使えなくなるもの: claude.ai のコネクタ（Gmail・Drive・Adobe など）と、アカウントの skill・プラグイン（docx・pptx・xlsx・deep-research など）。次に起動する claude から効きます（動いている claude は変わりません）', // TK3。スイッチの説明の 1 行
